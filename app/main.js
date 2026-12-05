@@ -1,6 +1,6 @@
 'use strict';
 // Thin desktop shell: starts the engine (local server) and shows its UI in a window.
-const { app, BrowserWindow, dialog, shell, Menu, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, dialog, shell, Menu, ipcMain, nativeImage, Tray } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -80,6 +80,13 @@ function startEngine() {
     engine.on('error', reject);
     engine.on('exit', (code) => { if (done && !quitting && !restarting) crashFile('the engine stopped', 'exit code ' + code + '. See ' + logFile); if (!done) reject(new Error('The engine stopped before it started (code ' + code + '). The log has the details.')); else if (!quitting && !restarting) { if (win && !win.isDestroyed()) win.webContents.send('cs-engine', { stopped: true, code, log: logFile }); } });
     engine.on('message', async (msg) => {
+      // Delete from the phone (or the window): to the Recycle Bin only. Anything it won't take stays put, with the reason.
+      if (msg && msg.type === 'trash') {
+        const results = [];
+        for (const f of Array.isArray(msg.files) ? msg.files : []) { try { await shell.trashItem(f); results.push({ file: f, ok: true }); } catch (err) { results.push({ file: f, ok: false, error: String(err.message || err) }); } }
+        try { engine.send({ type: 'trashed', id: msg.id, results }); } catch { /* engine gone */ }
+        return;
+      }
       if (msg && msg.type === 'open-path') { if (msg.reveal) shell.showItemInFolder(msg.path); else shell.openPath(msg.path); return; }
       if (msg && msg.type === 'data-moved') { try { fs.mkdirSync(homeData, { recursive: true }); fs.writeFileSync(pointerFile, JSON.stringify({ dataDir: msg.dataDir, cleanup: dataDir }, null, 2)); } catch { /* ignore */ } quitting = true; app.relaunch(); app.exit(0); return; }
       if (msg && msg.type === 'safe-off') { try { fs.writeFileSync(crashCountFile, JSON.stringify({ count: 0 })); } catch { /* ignore */ } quitting = true; app.relaunch(); app.exit(0); return; }
@@ -105,6 +112,12 @@ const OVERLAY = { color: '#0a0a0b', symbolColor: '#a0a0a7', height: 31 };
 async function createWindow() {
   win = new BrowserWindow({ width: 1500, height: 940, minWidth: 1100, minHeight: 680, backgroundColor: '#0a0a0b', title: 'Collection Sorter', icon: path.join(__dirname, 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png'), titleBarStyle: 'hidden', titleBarOverlay: OVERLAY, autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(__dirname, 'preload.js') } });
   Menu.setApplicationMenu(null);
+  // closing the window keeps the app running in the tray (Settings → Phone), so the phone can still connect
+  win.on('close', (e) => {
+    if (quitting || restarting || process.env.CS_SELFTEST || !closeToTray()) return;
+    e.preventDefault(); win.hide();
+    if (!trayTold && tray && process.platform === 'win32') { trayTold = true; try { tray.displayBalloon({ title: 'Collection Sorter is still running', content: 'It keeps going in the tray so your phone can connect. Right-click the icon to quit.', iconType: 'info' }); } catch { /* not supported */ } }
+  });
   win.on('app-command', (e, cmd) => { if (cmd === 'browser-backward') win.webContents.send('cs-nav', -1); else if (cmd === 'browser-forward') win.webContents.send('cs-nav', 1); });
   const ws = () => { if (!win.isDestroyed()) win.webContents.send('cs-winstate', { fullScreen: win.isFullScreen(), maximized: win.isMaximized() }); };
   win.on('enter-full-screen', ws); win.on('leave-full-screen', ws); win.on('maximize', ws); win.on('unmaximize', ws);
@@ -148,6 +161,23 @@ async function selfTest() {
   say(errs.length ? 'ERRORS:\n' + errs.join('\n') : 'No errors.');
   quitting = true; app.exit(errs.length ? 1 : 0);
 }
+// ---- tray ----
+let tray = null, trayTold = false;
+function closeToTray() { try { const s = JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8')); return s.closeToTray !== false; } catch { return true; } }
+function showWindow() { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+function makeTray() {
+  try {
+    const img = nativeImage.createFromPath(path.join(__dirname, 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+    tray = new Tray(img.isEmpty() ? img : img.resize({ width: 16, height: 16 }));
+    tray.setToolTip('Collection Sorter');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open Collection Sorter', click: showWindow },
+      { type: 'separator' },
+      { label: 'Quit (the phone can no longer connect)', click: () => { quitting = true; app.quit(); } },
+    ]));
+    tray.on('click', showWindow); tray.on('double-click', showWindow);
+  } catch (e) { try { fs.appendFileSync(path.join(logsDir, 'shell.log'), 'tray failed: ' + e.message + '\n'); } catch { /* ignore */ } }
+}
 ipcMain.on('cs-titlebar', (e, c) => { try { if (win && c) win.setTitleBarOverlay({ color: c.color || OVERLAY.color, symbolColor: c.symbolColor || OVERLAY.symbolColor, height: Math.max(24, Math.min(90, Math.round(c.height || OVERLAY.height))) }); } catch { /* not supported here */ } });
 ipcMain.on('cs-fullscreen', () => { if (win) win.setFullScreen(!win.isFullScreen()); });
 ipcMain.on('cs-openlog', () => shell.openPath(logFile));
@@ -155,8 +185,8 @@ ipcMain.on('cs-restart', async () => { restarting = true; try { if (engine) engi
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(createWindow);
+  app.on('second-instance', () => showWindow());
+  app.whenReady().then(() => { if (!process.env.CS_SELFTEST) makeTray(); return createWindow(); });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => { quitting = true; if (engine) { try { engine.kill(); } catch { /* already gone */ } } });
   app.on('will-quit', () => { try { fs.rmSync(flagFile, { force: true }); fs.writeFileSync(crashCountFile, JSON.stringify({ count: 0 })); } catch { /* ignore */ } });   // a clean exit

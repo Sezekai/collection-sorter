@@ -12,6 +12,11 @@ const { ensureThumb, thumbPath } = require('./thumbs');
 const mover = require('./mover');
 const { log } = require('./util');
 const resetMod = require('./reset');
+const phone = require('./phone');
+// which phone (if any) is asking: dialogs on the PC are never opened for a phone, and the phone's own screens are told so
+const { AsyncLocalStorage } = require('async_hooks');
+const reqCtx = new AsyncLocalStorage();
+const fromPhone = () => !!(reqCtx.getStore() || {}).phone;
 const UIFILE = path.join(settingsMod.DATA_DIR, 'ui.json');
 const readUi = () => { try { return JSON.parse(fs.readFileSync(UIFILE, 'utf8')); } catch { return {}; } };
 
@@ -21,7 +26,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 const FILE_MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.mov': 'video/quicktime', '.avif': 'image/avif' };
 
 const send = (res, code, obj) => { const b = JSON.stringify(obj); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(b); };
-const body = (req) => new Promise((resolve, reject) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => { try { resolve(c.length ? JSON.parse(Buffer.concat(c).toString('utf8')) : {}); } catch (e) { reject(e); } }); req.on('error', reject); });
+const body = (req) => req._body || (req._body = new Promise((resolve, reject) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => { try { resolve(c.length ? JSON.parse(Buffer.concat(c).toString('utf8')) : {}); } catch (e) { reject(e); } }); req.on('error', reject); }));
 
 // --- review queries ---
 const EFF = `coalesce(s.user_folder, s.folder)`;
@@ -164,11 +169,11 @@ async function api(req, res, u) {
     // progress at most 6 times a second (the last one is always sent), so the window isn't kept busy redrawing
     let pT = 0, pTimer = null, pLast = null, pPhase = null;
     const onP = (e) => { pLast = e; const now = Date.now(); if (e.finished || e.phase !== pPhase || now - pT >= 160) { pT = now; pPhase = e.phase; clearTimeout(pTimer); pTimer = null; return push('progress', e); } if (!pTimer) pTimer = setTimeout(() => { pTimer = null; pT = Date.now(); push('progress', pLast); }, 160 - (now - pT)); };
-    const onJ = (e) => push('job', e), onQ = (e) => push('queue', e), onL = (e) => push('log', e);
-    P.bus.on('progress', onP); P.bus.on('job', onJ); P.bus.on('queue', onQ); require('./util').logBus.on('line', onL);
+    const onJ = (e) => push('job', e), onQ = (e) => push('queue', e), onL = (e) => push('log', e), onC = (e) => push('changed', e), onPh = (e) => push('phones', e);
+    P.bus.on('progress', onP); P.bus.on('job', onJ); P.bus.on('queue', onQ); require('./util').logBus.on('line', onL); P.bus.on('changed', onC); P.bus.on('phones', onPh);
     push('hello', { job: P.state.job, progress: P.state.progress, queue: P.queueInfo(), last: P.state.last });
     const t = setInterval(() => res.write(': ping\n\n'), 20000);
-    req.on('close', () => { clearInterval(t); clearTimeout(pTimer); P.bus.off('progress', onP); P.bus.off('job', onJ); P.bus.off('queue', onQ); require('./util').logBus.off('line', onL); });
+    req.on('close', () => { clearInterval(t); clearTimeout(pTimer); P.bus.off('progress', onP); P.bus.off('job', onJ); P.bus.off('queue', onQ); require('./util').logBus.off('line', onL); P.bus.off('changed', onC); P.bus.off('phones', onPh); });
     return;
   }
   if (p === '/api/state') {
@@ -330,6 +335,7 @@ async function api(req, res, u) {
     const S = settingsMod.load();
     return send(res, 200, { dataDir: settingsMod.DATA_DIR, modelDir: P.modelDir(), logFile: path.join(settingsMod.DATA_DIR, 'engine.log'), canOpen: !!process.send, thumbs: (() => { try { return fs.readdirSync(path.join(settingsMod.DATA_DIR, 'thumbs')).length; } catch { return 0; } })(), destination: S.destinationRoot });
   }
+  if (p === '/api/open-folder' && m === 'POST' && fromPhone()) return send(res, 200, { ok: false, phone: true });
   if (p === '/api/open-folder' && m === 'POST') {
     const b = await body(req); if (b.which === 'file') { const f = d().prepare('select path from files where id=?').get(+b.id); if (!f) return send(res, 404, { error: 'Not found' }); if (process.send) process.send({ type: 'open-path', path: f.path, reveal: true }); return send(res, 200, { ok: !!process.send, path: f.path }); }
     const target = b.which === 'models' ? P.modelDir() : b.which === 'log' ? (process.env.CS_LOGFILE || path.join(settingsMod.DATA_DIR, 'engine.log')) : b.which === 'logs' ? path.join(settingsMod.DATA_DIR, 'logs') : b.which && require('./storage').pathOf(b.which) ? require('./storage').pathOf(b.which) : settingsMod.DATA_DIR;
@@ -652,12 +658,53 @@ async function api(req, res, u) {
   }
   // SauceNAO
   if (p === '/api/pick-folder' && m === 'POST') {
-    if (!process.send) return send(res, 200, { path: null, unsupported: true });
+    if (!process.send || fromPhone()) return send(res, 200, { path: null, unsupported: true, phone: fromPhone() });
     const id = crypto.randomUUID();
     const reply = await new Promise((resolve) => { const h = (msg) => { if (msg && msg.type === 'picked' && msg.id === id) { process.off('message', h); resolve(msg.path); } }; process.on('message', h); process.send({ type: 'pick-folder', id }); });
     return send(res, 200, { path: reply });
   }
+  // ---- the phone app ----
+  if (p === '/api/phone' && m === 'GET') return send(res, 200, { ...phone.status(), you: (reqCtx.getStore() || {}).phone ? { id: reqCtx.getStore().phone.id, name: reqCtx.getStore().phone.name } : null });
+  if (p === '/api/phone/settings' && m === 'POST') {
+    if (fromPhone()) return send(res, 403, { error: 'Phone access is turned on and off on the PC.' });
+    const b = await body(req); const cur = settingsMod.load().phone; const port = b.port != null ? Math.round(+b.port) : cur.port;
+    if (!(port >= 1024 && port <= 65535)) return send(res, 400, { error: 'The port must be a number from 1024 to 65535.' });
+    settingsMod.save({ phone: { enabled: b.enabled != null ? !!b.enabled : cur.enabled, port } });
+    phone.apply(handle); await new Promise((r) => setTimeout(r, 300)); return send(res, 200, phone.status());
+  }
+  if (p === '/api/phone/code' && m === 'POST') {
+    if (fromPhone()) return send(res, 403, { error: 'Pair new phones from the PC.' });
+    if (!settingsMod.load().phone.enabled) return send(res, 400, { error: 'Turn on “Let my phone connect” first.' });
+    return send(res, 200, await phone.codeInfo());
+  }
+  if (p === '/api/phone/remove' && m === 'POST') { const b = await body(req); const ok = phone.remove(String(b.id || '')); P.bus.emit('phones', phone.devicesPublic()); return send(res, 200, { ok }); }
+  // Delete from anywhere: to the Recycle Bin on the PC (through the desktop shell). Nothing is ever deleted for good;
+  // a file the Recycle Bin won't take stays where it is and the answer says why.
+  if (p === '/api/trash' && m === 'POST') {
+    const b = await body(req); const ids = (b.ids || []).map(Number).filter(Boolean).slice(0, 5000);
+    const rows = ids.map((id) => d().prepare('select id, path from files where id=?').get(id)).filter(Boolean);
+    const res2 = await phone.trash(rows.map((r) => r.path));
+    const okPaths = new Set(res2.filter((r) => r.ok).map((r) => r.file)); const okIds = rows.filter((r) => okPaths.has(r.path)).map((r) => r.id);
+    if (okIds.length) require('./lookup').recordDeleted(okIds);
+    const bad = res2.filter((r) => !r.ok);
+    return send(res, 200, { recycled: okIds.length, ids: okIds, failed: bad.length, error: bad.length ? bad[0].error : '' });
+  }
+  if (p === '/api/fs/list' && m === 'GET') { try { return send(res, 200, phone.listDir(q.path || '')); } catch (e) { return send(res, e.status || 500, { error: e.message }); } }
+  if (p === '/api/fs/mkdir' && m === 'POST') {
+    const b = await body(req); const name = String(b.name || '').trim();
+    if (!b.path || !name || /[\\/:*?"<>|]/.test(name)) return send(res, 400, { error: 'Give the new folder a name without \\ / : * ? " < > |' });
+    const dir = path.join(path.resolve(String(b.path)), name); try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { return send(res, 400, { error: e.message }); }
+    return send(res, 200, { path: dir });
+  }
   return send(res, 404, { error: 'not found' });
+}
+// what an action changed, for the other screens (the PC window and phones) to bring their lists up to date
+const CHANGES = new Set(['/api/suggestion', '/api/move-to', '/api/lookup', '/api/deleted', '/api/trash', '/api/undo-last', '/api/undo', '/api/retag', '/api/dupes/action', '/api/sets/action']);
+async function announce(req, u) {
+  if (req.method !== 'POST' || !CHANGES.has(u.pathname)) return;
+  let b = {}; try { b = await body(req); } catch { return; }
+  const ids = Array.isArray(b.ids) ? b.ids.map(Number).filter(Boolean) : Array.isArray(b.fileIds) ? b.fileIds.map(Number).filter(Boolean) : [];
+  P.bus.emit('changed', ids.length && ids.length <= 2000 ? { ids, by: req.headers['x-client'] || '' } : { all: true, by: req.headers['x-client'] || '' });
 }
 
 // ask the desktop shell for something only it can do (a file dialog); { unsupported: true } when run without it
@@ -674,7 +721,7 @@ let curReq = null;   // the request being answered (named in the "busy" lines of
 (() => { let last = Date.now(); setInterval(() => { const now = Date.now(); const lag = now - last - 500; last = now; if (lag > 1000) log.warn(`The engine was busy for ${(lag / 1000).toFixed(1)} s${P.state.job ? ' (' + P.state.job + ')' : ''}${curReq ? ' answering ' + curReq.path : ''}; the window waited that long.`); }, 500).unref(); })();
 function startedReply() { const q = P.queueInfo(); return P.state.job && q.length ? { started: false, queued: true, position: q.length, running: P.state.job } : { started: true }; }
 function askMain(msg) {
-  if (!process.send) return Promise.resolve({ unsupported: true });
+  if (!process.send || fromPhone()) return Promise.resolve({ unsupported: true, phone: fromPhone() });
   const id = crypto.randomUUID();
   return new Promise((resolve) => { const h = (r) => { if (r && r.type === 'picked' && r.id === id) { process.off('message', h); resolve({ paths: r.paths || (r.path ? [r.path] : []) }); } }; process.on('message', h); process.send({ ...msg, id }); });
 }
@@ -685,6 +732,38 @@ function staticFile(req, res, u) {
   if (!file.startsWith(UI) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
   fs.createReadStream(file).pipe(res);
+}
+
+// one handler for both listeners. lan = the phone listener: home-network addresses only, and /api/ needs a paired phone.
+async function handle(req, res, lanArg) {
+  const lan = lanArg !== false && req.socket.localPort !== handle.pcPort;
+  const u = new url.URL(req.url, 'http://127.0.0.1'); curReq = { path: u.pathname, t: Date.now() }; res.on('finish', () => { curReq = null; });
+  try {
+    if (!lan) {
+      if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '')) { res.writeHead(403); return res.end(); }
+      if (u.pathname.startsWith('/api/')) {
+        if (TOKEN && req.headers['x-token'] !== TOKEN && u.searchParams.get('t') !== TOKEN) return send(res, 401, { error: 'unauthorised' });
+        await reqCtx.run({}, () => api(req, res, u)); return announce(req, u);
+      }
+      return staticFile(req, res, u);
+    }
+    if (!phone.isPrivate(req.socket.remoteAddress)) { res.writeHead(403); return res.end(); }
+    if (u.pathname === '/phone/hello') { const dv = phone.deviceFor(req, u); return send(res, 200, { app: 'collection-sorter', name: phone.pcName(), version: require('../package.json').version, paired: !!dv, id: phone.list().pcId }); }
+    if (u.pathname === '/phone/pair' && req.method === 'POST') {
+      const b = await body(req).catch(() => ({})); const r = phone.tryPair(b.code, b.name, req.socket.remoteAddress);
+      if (r.error) return send(res, r.status || 400, { error: r.error });
+      res.setHeader('set-cookie', `${phone.COOKIE}=${r.key}; Max-Age=315360000; Path=/; HttpOnly; SameSite=Lax`);
+      return send(res, 200, r);
+    }
+    if (u.pathname === '/phone/forget' && req.method === 'POST') { const dv = phone.deviceFor(req, u); if (dv) { phone.remove(dv.id); P.bus.emit('phones', phone.devicesPublic()); } res.setHeader('set-cookie', `${phone.COOKIE}=; Max-Age=0; Path=/`); return send(res, 200, { ok: true }); }
+    if (u.pathname === '/' || u.pathname === '/index.html') { res.writeHead(302, { location: '/m.html' }); return res.end(); }
+    if (u.pathname.startsWith('/api/')) {
+      const dv = phone.deviceFor(req, u);
+      if (!dv) return send(res, 401, { error: 'This phone is not paired (or was removed on the PC).', pair: true });
+      await reqCtx.run({ phone: dv }, () => api(req, res, u)); return announce(req, u);
+    }
+    return staticFile(req, res, u);
+  } catch (e) { log('request error', req.url, e.stack || e.message); if (!res.headersSent) send(res, 500, { error: e.message }); else res.end(); }
 }
 
 function start(port = 0) {
@@ -698,18 +777,8 @@ function start(port = 0) {
     try { const S0 = settingsMod.load(); if (S0.autoRescan !== false && ((S0.sources || []).length || S0.destinationRoot)) P.runRescan({ examples: S0.autoRescan === 'all' }).catch((e) => log('rescan failed', e.message)); } catch (e) { log('rescan failed', e.message); }
   }, 1500);
   setTimeout(() => { require('./tags').ensureBuilt().catch((e) => log('tag index failed', e.message)); }, 500);
-  const server = http.createServer(async (req, res) => {
-    const u = new url.URL(req.url, 'http://127.0.0.1'); curReq = { path: u.pathname, t: Date.now() }; res.on('finish', () => { curReq = null; });
-    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '')) { res.writeHead(403); return res.end(); }
-    try {
-      if (u.pathname.startsWith('/api/')) {
-        if (TOKEN && req.headers['x-token'] !== TOKEN && u.searchParams.get('t') !== TOKEN) return send(res, 401, { error: 'unauthorised' });
-        return await api(req, res, u);
-      }
-      return staticFile(req, res, u);
-    } catch (e) { log('request error', req.url, e.stack || e.message); if (!res.headersSent) send(res, 500, { error: e.message }); else res.end(); }
-  });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, port: server.address().port })));
+  const server = http.createServer((req, res) => handle(req, res, false));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => { handle.pcPort = server.address().port; try { phone.apply(handle); } catch (e) { log.warn('phone access:', e.message); } resolve({ server, port: server.address().port }); }));
 }
 
 if (require.main === module) {

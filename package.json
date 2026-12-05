@@ -1,18 +1,19 @@
 {
   "name": "collection-sorter",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "description": "Review-first sorter for a large art, photo and video collection",
   "main": "app/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "engine": "node engine/server.js",
-    "test": "node --test tests/decide.test.js tests/groups.test.js tests/knowledge.test.js tests/learn.test.js tests/mover.test.js",
+    "test": "node --test tests/decide.test.js tests/groups.test.js tests/knowledge.test.js tests/learn.test.js tests/mover.test.js tests/phone.test.js",
     "dist": "node scripts/package.js"
   },
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "onnxruntime-node": "1.30.0",
+    "qrcode": "^1.5.4",
     "sharp": "^0.35.5"
   },
   "devDependencies": {

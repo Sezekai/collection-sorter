@@ -4,7 +4,7 @@
 const GPU_PATHS = ['tagger.device', 'tagger.deviceId'];
 views.settings = {
   soft: false, sec: 'storage',
-  sections() { return [...SETTING_GROUPS.map((g) => ({ id: g.id, title: g.title, blurb: g.blurb })), { id: 'storage', title: 'Storage', blurb: 'Every place Collection Sorter keeps anything, how big it is, and where it can go.' }, { id: 'gpu', title: 'GPU', blurb: 'The graphics card runs the AI; if it fails, the processor takes over.' }, { id: 'reset', title: 'Reset', blurb: 'Clear one part at a time. Your pictures and videos are never touched.' }]; },
+  sections() { return [...SETTING_GROUPS.map((g) => ({ id: g.id, title: g.title, blurb: g.blurb })), { id: 'phone', title: 'Phone', blurb: 'Use the app from your phone over your home Wi-Fi.' }, { id: 'storage', title: 'Storage', blurb: 'Every place Collection Sorter keeps anything, how big it is, and where it can go.' }, { id: 'gpu', title: 'GPU', blurb: 'The graphics card runs the AI; if it fails, the processor takes over.' }, { id: 'reset', title: 'Reset', blurb: 'Clear one part at a time. Your pictures and videos are never touched.' }]; },
   async render(el) {
     await refreshState(); const secs = this.sections(); if (!secs.some((x) => x.id === this.sec)) this.sec = 'storage';
     el.innerHTML = `<h1>Settings</h1><p class="sub">Changes apply straight away. Hover the ⓘ next to a setting for what it does and a good value.</p>
@@ -17,6 +17,7 @@ views.settings = {
     if (this.sec === 'storage') return this.storage(body, sec);
     if (this.sec === 'gpu') return this.gpu(body, sec);
     if (this.sec === 'reset') return this.reset(body, sec);
+    if (this.sec === 'phone') return this.phone(body, sec);
     this.group(body, SETTING_GROUPS.find((g) => g.id === this.sec));
   },
   field(f, s) {
@@ -82,6 +83,55 @@ views.settings = {
     $('#st_diag').onclick = async () => { const r = await api('/diagnose', {}); toast(r.queued ? 'Diagnose is queued after the current job.' : 'Diagnosing… the status bar shows the progress.', 'info'); };
     const cp = $('#st_copy'); if (cp) cp.onclick = () => navigator.clipboard.writeText(diag.text).then(() => toast('Report copied')).catch(() => toast('Could not copy', true));
     $$('[data-repair]', body).forEach((b) => (b.onclick = async () => { try { const r = await api('/repair', { what: b.dataset.repair }); toast(r.queued ? 'Repair is queued.' : 'Repairing… the status bar shows the progress.', 'info'); } catch (e) { toast(e.message, true); } }));
+  },
+  // Settings → Phone: turn phone access on, pair a phone (QR code + 6-digit code), see and remove paired phones
+  async phone(body) {
+    const ago = (t) => { if (!t) return 'never'; const s = (Date.now() - t) / 1000; return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : new Date(t).toLocaleDateString(); };
+    let pairBox = null, tick = null;
+    const draw = async () => {
+      let st; try { st = await api('/phone'); } catch (e) { body.innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
+      if (!document.body.contains(body)) return;
+      if (st.you) {   // on the phone itself: who it is, and the way to unpair it (pairing and turning it on happen on the PC)
+        body.innerHTML = `<div class="card phonecard"><h2 style="margin:0">Phone</h2><p class="small muted">This phone is paired with <b>${esc(st.name)}</b> as <b>${esc(st.you.name)}</b>. Pairing other phones and turning phone access on or off happen on the PC (Settings → Phone).</p>
+          <div class="fgrid"><div class="field"><label>When the PC window is closed</label><div class="in"><select id="ph_tray"><option value="true" ${S.settings.closeToTray !== false ? 'selected' : ''}>Keep running in the tray</option><option value="false" ${S.settings.closeToTray === false ? 'selected' : ''}>Quit</option></select></div><div class="def">In the tray, this phone can still connect</div></div></div>
+          <h3 style="margin:16px 0 4px">Paired phones</h3>${st.devices.map((d) => `<div class="row" style="gap:8px;padding:4px 0"><b>${esc(d.name)}</b>${d.id === st.you.id ? '<span class="chip ok">this phone</span>' : ''}<span class="faint small">${ago(d.lastSeen)}</span></div>`).join('')}
+          <button class="dg" id="ph_forget" style="margin-top:12px">Unpair this phone</button></div>`;
+        $('#ph_tray').onchange = async (e) => { const o = clone(S.settings); o.closeToTray = e.target.value === 'true'; try { const r = await api('/settings?report=1', o); S.settings = r.settings; } catch (x) { toast(x.message, true); } };
+        $('#ph_forget').onclick = async () => { if (!(await confirmBox('Unpair this phone?', 'It can no longer use the app until you pair it again from the PC.', 'Unpair', true))) return; await fetch('/phone/forget', { method: 'POST' }); if (window.CSPhone && CSPhone.repair) CSPhone.repair(); else location.reload(); };
+        return;
+      }
+      const on = st.enabled; const where = st.addresses.map((a) => `<code>${esc(a.ip)}:${st.port || S.settings.phone.port}</code>`).join(' ');
+      body.innerHTML = `<div class="card phonecard"><div class="row"><h2 style="margin:0">Phone</h2></div>
+        <p class="small muted">Use everything in the app from your phone while it is on the same Wi-Fi as this PC. Only phones you pair here can connect, and only from your home network.</p>
+        <div class="phrow"><label class="switch"><input type="checkbox" id="ph_on" ${on ? 'checked' : ''}><span>Let my phone connect</span></label>
+          <span class="${st.error ? 'bad' : st.listening ? 'okc' : 'faint'} small" id="ph_state">${st.error ? esc(st.error) : st.listening ? `On · ${where || 'no Wi-Fi address found'}` : on ? 'Starting…' : 'Off'}</span></div>
+        <div class="fgrid" style="margin-top:6px"><div class="field"><label>Port</label><div class="in"><input type="number" id="ph_port" min="1024" max="65535" value="${S.settings.phone.port}"></div><div class="def">Recommended: 47815</div></div>
+          <div class="field"><label>When you close the window</label><div class="in"><select id="ph_tray"><option value="true" ${S.settings.closeToTray !== false ? 'selected' : ''}>Keep running in the tray</option><option value="false" ${S.settings.closeToTray === false ? 'selected' : ''}>Quit</option></select></div><div class="def">In the tray, the phone can still connect</div></div></div>
+        ${on && st.listening ? `<div class="row wrap" style="gap:8px;margin-top:10px"><button class="pri" id="ph_pair">Pair a phone</button><button id="ph_get">Get the phone app</button></div><div id="ph_box"></div>` : on ? '' : '<p class="small faint" style="margin-top:10px">Windows may ask whether to let Collection Sorter use the network when you turn this on: allow it for private networks.</p>'}
+        <h3 style="margin:16px 0 4px">Paired phones</h3>
+        ${st.devices.length ? `<table class="logtable"><tr><th>Name</th><th>Paired</th><th>Last used</th><th></th></tr>${st.devices.map((d) => `<tr><td>${esc(d.name)}</td><td>${new Date(d.created).toLocaleDateString()}</td><td>${ago(d.lastSeen)}${d.ip ? ` <span class="faint small">${esc(d.ip)}</span>` : ''}</td><td style="text-align:right"><button class="sm dg" data-rm="${esc(d.id)}">Remove</button></td></tr>`).join('')}</table>` : '<p class="small faint">None yet.</p>'}
+      </div>`;
+      $('#ph_on').onchange = async (e) => { try { await api('/phone/settings', { enabled: e.target.checked }); } catch (x) { toast(x.message, true); } await refreshState(); draw(); };
+      $('#ph_port').onchange = async (e) => { try { await api('/phone/settings', { port: +e.target.value }); } catch (x) { toast(x.message, true); } await refreshState(); draw(); };
+      $('#ph_tray').onchange = async (e) => { const o = clone(S.settings); o.closeToTray = e.target.value === 'true'; try { const r = await api('/settings?report=1', o); S.settings = r.settings; toast(o.closeToTray ? 'Closing the window keeps the app in the tray.' : 'Closing the window quits the app.'); } catch (x) { toast(x.message, true); } };
+      $$('[data-rm]', body).forEach((b) => (b.onclick = async () => { if (!(await confirmBox('Remove this phone?', 'It can no longer connect until you pair it again.', 'Remove', true))) return; await api('/phone/remove', { id: b.dataset.rm }); draw(); }));
+      const pb = $('#ph_pair'); if (pb) pb.onclick = showCode;
+      const gb = $('#ph_get'); if (gb) gb.onclick = () => showGet();
+      if (pairBox) showCode(pairBox);
+    };
+    const showGet = () => { const url = 'https://github.com/Sezekai/collection-sorter/releases/latest'; $('#ph_box').innerHTML = `<div class="pairbox"><div><b>Get the phone app</b><p class="small muted">On the phone, open <code>${url}</code> and download <b>Collection Sorter.apk</b>. Android asks once to allow installing from your browser.</p><a href="${url}" target="_blank" rel="noopener">Open the download page</a></div></div>`; };
+    const showCode = async (keep) => {
+      clearInterval(tick); let c = keep && keep.expires > Date.now() ? keep : null;
+      if (!c) { try { c = await api('/phone/code', {}); } catch (e) { return toast(e.message, true); } }
+      pairBox = c; const box = $('#ph_box'); if (!box) return;
+      box.innerHTML = `<div class="pairbox"><div class="qr">${c.qr}</div><div><b>On the phone</b><ol class="small"><li>Open the Collection Sorter app.</li><li>Tap <b>Scan the code</b> and point it at this QR code,<br>or pick <b>${esc(c.name)}</b> from the list and type the code:</li></ol>
+        <div class="paircode">${c.code.slice(0, 3)} ${c.code.slice(3)}</div><div class="small faint" id="ph_left"></div><button class="ghost sm" id="ph_new">New code</button></div></div>`;
+      $('#ph_new').onclick = () => { pairBox = null; showCode(); };
+      const upd = () => { const s = Math.max(0, Math.round((c.expires - Date.now()) / 1000)); const e = $('#ph_left'); if (!e) return clearInterval(tick); e.textContent = s ? `Works for ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} more, once.` : 'This code ran out. Make a new one.'; if (!s) { clearInterval(tick); pairBox = null; } };
+      upd(); tick = setInterval(upd, 1000);
+    };
+    window.onPhonesChanged = (list) => { if (pairBox && list.length) { toast(`Paired with ${list[list.length - 1].name}.`); pairBox = null; clearInterval(tick); } if (this.sec === 'phone' && curRoute() === 'settings') draw(); };
+    draw();
   },
   reset(body, sec) {
     body.innerHTML = `<div class="card"><h2 style="margin:0 0 4px">Reset</h2><p class="small muted">${esc(sec.blurb)} Each one asks first and says what is cleared and what stays.</p>

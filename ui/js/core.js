@@ -4,8 +4,9 @@ const TOKEN = (() => { try { const t = new URLSearchParams(location.search).get(
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const CLIENT = Math.random().toString(36).slice(2);   // this screen: changes it made itself are not re-read when the engine announces them
 async function api(path, body, method) {
-  const r = await fetch('/api' + path, { method: method || (body !== undefined ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', 'x-token': TOKEN }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const r = await fetch('/api' + path, { method: method || (body !== undefined ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', 'x-token': TOKEN, 'x-client': CLIENT }, body: body !== undefined ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
   return j;
@@ -105,6 +106,19 @@ async function refreshState() {
 async function loadChoices() { try { CHOICES = (await api('/catalog')).choices; } catch { CHOICES = []; } }
 function folderSelect(id, value, extra = '') { return `<input type="text" class="fbox" autocomplete="off" id="${id}" value="${esc(value || '')}" placeholder="Type or pick a folder" ${extra}>`; }
 
+const OC = { ids: new Set(), all: false, t: null };
+function otherChanged(c) {
+  if (c.all) OC.all = true; else (c.ids || []).forEach((i) => OC.ids.add(i));
+  clearTimeout(OC.t); OC.t = setTimeout(async () => {
+    const all = OC.all, ids = [...OC.ids]; OC.all = false; OC.ids.clear();
+    const v = views[curRoute()];
+    try {
+      if (v && v.browse && typeof Browse !== 'undefined' && RV) { if (all) await Browse.load(true, true); else { const mine = ids.filter((i) => RV.items.some((x) => x.id === i)); if (mine.length) await Browse.syncIds(mine); } }
+      else if (v && v.onChanged) v.onChanged();
+    } catch { /* next change refreshes it */ }
+    refreshState();
+  }, 350);
+}
 function connectEvents() {
   const es = new EventSource('/api/events' + tq);
   es.addEventListener('progress', (ev) => showProgress(JSON.parse(ev.data)));
@@ -112,6 +126,9 @@ function connectEvents() {
   es.addEventListener('hello', (ev) => { const h = JSON.parse(ev.data); S.queue = h.queue || []; if (h.job) { S.job = h.job; showProgress(h.progress); } else if (h.last && !Status.result) { Status.result = h.last; Status.draw(); } Status.pills(); });
   es.addEventListener('queue', (ev) => { S.queue = JSON.parse(ev.data); Status.draw(); Status.pills(); });
   es.addEventListener('log', (ev) => { const l = JSON.parse(ev.data); logLine(l.text, l.level, l.ts); });
+  // something changed on another screen (the PC window or a phone): bring the shown copies up to date
+  es.addEventListener('changed', (ev) => { const c = JSON.parse(ev.data); if (c.by === CLIENT) return; otherChanged(c); });
+  es.addEventListener('phones', (ev) => { if (typeof window.onPhonesChanged === 'function') window.onPhonesChanged(JSON.parse(ev.data)); });
   es.onerror = () => {};
 }
 

@@ -23,6 +23,7 @@ Review-first sorter for a large art, photo and video collection. It reads every 
 - **Look Up (L)** moves files to the Look Up folder (`…\Sort\Look Up`, with NSFW / Very, Videos, and Real\Images / Real\Videos subfolders). **Find HQ (Q)** marks a file so that, once approved, it goes to `…\Sort\Find Higher Quality\<its folder>\<NSFW / Very>`. Both folders are set in Setup → Destination.
 - **Delete** (key or button) sends files to the Recycle Bin through Windows; it never deletes permanently, and shows an error if the Recycle Bin can't take them.
 - **G / N / V** set General, NSFW or Very (green, orange, red).
+- **Phone app (Android):** Settings → Phone turns on access from your home Wi-Fi and pairs a phone (QR code or 6-digit code). The phone shows its own touch screens, served by the PC: a full-screen grid (press and hold to select), a swipe viewer (pinch or double-tap to zoom, pull down to close) with General / NSFW / Very, Approve, Reject, Folder and More, sheets for folders, filters and tags, and every other screen in one column. On a folding phone's inner screen the picture opens beside the grid. Delete from the phone also goes to the PC's Recycle Bin. Closing the PC window keeps the app in the tray so the phone can still connect (Quit from the tray icon).
 
 ## Changing folders (for example from test files to the real ones)
 

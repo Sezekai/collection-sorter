@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Collection Sorter</title>
+<style>
+  :root{--ground:#0a0a0b;--panel:#141416;--raised:#1d1d20;--line:#2a2a2e;--text:#ececee;--sec:#a0a0a7;--faint:#7d7d84;--acc:#5ea8ff;--ok:#52d39a;--danger:#f0616d;--grad:linear-gradient(135deg,#5ea8ff,#56d6e6)}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--ground);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+  .page{min-height:100%;display:flex;flex-direction:column;gap:14px;padding:32px 20px 24px;max-width:520px;margin:0 auto}
+  .brand{display:flex;align-items:center;gap:12px}
+  .logo{width:52px;height:52px;border-radius:14px;background:var(--grad);display:inline-flex;align-items:center;justify-content:center;flex:none}
+  .logo svg{width:32px;height:32px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  h1{font-size:22px;margin:0}
+  p{margin:0;color:var(--sec)}
+  .lbl{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin-top:8px}
+  button{height:52px;border-radius:14px;border:1px solid var(--line);background:var(--raised);color:var(--text);font:600 16px system-ui,sans-serif;padding:0 18px;width:100%}
+  button.pri{background:var(--grad);color:#06121d;border:0}
+  button:active{transform:scale(.98)}
+  .pcs{display:flex;flex-direction:column;gap:8px}
+  .pc{display:flex;align-items:center;gap:12px;padding:14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);text-align:left;height:auto}
+  .pc b{display:block;font-size:16px}.pc small{color:var(--faint)}
+  .pc svg{width:26px;height:26px;stroke:var(--acc);fill:none;stroke-width:1.8;flex:none}
+  .muted{color:var(--faint);font-size:14px}
+  input{height:52px;border-radius:14px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:17px;padding:0 14px;width:100%}
+  input:focus{outline:none;border-color:var(--acc)}
+  #code{font:700 30px/1 system-ui,sans-serif;letter-spacing:.25em;text-align:center}
+  .err{color:var(--danger);font-size:14px;min-height:1em}
+  .ok{color:var(--ok)}
+  .spin{width:34px;height:34px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--acc);animation:s 1s linear infinite;margin:20px auto}
+  @keyframes s{to{transform:rotate(360deg)}}
+  .grow{flex:1}
+  .row{display:flex;gap:8px}
+  .hidden{display:none!important}
+  ol{margin:0;padding-left:20px;color:var(--sec);line-height:1.7}
+  .center{text-align:center}
+  .big{font-size:18px;color:var(--text)}
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<script>
+'use strict';
+const N = window.CSPhone;
+const LOGO = '<span class="logo"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5l2.5 2.5 4.5-5"/></svg></span>';
+const PCI = '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = (s) => document.querySelector(s);
+let screen = 'setup', info = {};
+function readHash() { const [sc, raw] = decodeURIComponent(location.hash.slice(1)).split(/:(.*)/s); screen = sc || 'setup'; try { info = JSON.parse(raw || '{}'); } catch { info = {}; } }
+const page = $('#page');
+let pcsFound = [];
+
+function setup() {
+  page.innerHTML = `<div class="brand">${LOGO}<div><h1>Collection Sorter</h1><p>Use the app on your PC from this phone</p></div></div>
+    ${info.removed ? '<p class="err">This phone is no longer paired with the PC (it was removed there). Pair it again below.</p>' : ''}${info.error ? `<p class="err">${esc(info.error)}</p>` : ''}
+    <ol><li>On the PC, open Collection Sorter: <b>Settings → Phone</b>.</li><li>Turn on <b>Let my phone connect</b> and press <b>Pair a phone</b>.</li><li>Scan the QR code, or pick your PC below and type the code.</li></ol>
+    <button class="pri" id="scan">Scan the code</button>
+    <div class="lbl">PCs on this Wi-Fi</div><div class="pcs" id="pcs"><div class="spin"></div></div>
+    <button id="again">Look again</button>
+    <div class="lbl">Or type the PC's address</div>
+    <div class="row"><input id="addr" placeholder="192.168.0.10" inputmode="decimal" autocomplete="off"><button id="addrgo" style="width:auto">Next</button></div>
+    <p class="muted">Settings → Phone on the PC shows its address.</p>`;
+  $('#scan').onclick = () => N.scan();
+  $('#again').onclick = look;
+  $('#addrgo').onclick = () => { const v = $('#addr').value.trim(); if (!v) return; const [h, p] = v.split(':'); askCode({ host: h, port: +p || 47815, name: h }); };
+  look();
+}
+function look() { $('#pcs').innerHTML = '<div class="spin"></div>'; N.discover(); }
+window.found = (json) => {
+  pcsFound = JSON.parse(json); const el = $('#pcs'); if (!el) return;
+  el.innerHTML = pcsFound.length ? pcsFound.map((p, i) => `<button class="pc" data-i="${i}">${PCI}<span class="grow"><b>${esc(p.name)}</b><small>${esc(p.host)} · version ${esc(p.version)}</small></span></button>`).join('')
+    : '<p class="muted">None found. Is Collection Sorter open on the PC with “Let my phone connect” on, and is this phone on the same Wi-Fi? (A VPN on the phone can hide the PC.)</p>';
+  el.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => askCode(pcsFound[+b.dataset.i])));
+};
+function askCode(pc) {
+  page.innerHTML = `<div class="brand">${LOGO}<div><h1>Pair with ${esc(pc.name)}</h1><p>Type the code shown in Settings → Phone on the PC</p></div></div>
+    <input id="code" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="one-time-code">
+    <div class="lbl">Name for this phone</div><input id="name" value="${esc(N.phoneName())}">
+    <p class="err" id="err"></p>
+    <button class="pri" id="go">Pair</button><button id="back">Back</button>`;
+  const c = $('#code'); c.focus();
+  c.oninput = () => { const d = c.value.replace(/\D/g, '').slice(0, 6); c.value = d.length > 3 ? d.slice(0, 3) + ' ' + d.slice(3) : d; if (d.length === 6) go(); };
+  const go = () => { $('#err').textContent = ''; $('#go').disabled = true; $('#go').textContent = 'Pairing…'; N.pair(pc.host, pc.port || 47815, c.value, $('#name').value); };
+  window.pairDone = (e) => { if (!e) { page.innerHTML = `<div class="center"><div class="spin"></div><p class="big ok">Paired. Opening…</p></div>`; return; } $('#err').textContent = e; $('#go').disabled = false; $('#go').textContent = 'Pair'; };
+  $('#go').onclick = go; $('#back').onclick = setup;
+}
+function offline() {
+  const why = { nowifi: ['This phone isn’t on Wi-Fi', 'Connect to your home Wi-Fi, then tap Retry.'], notrunning: ['Collection Sorter isn’t running on the PC', 'The PC is on, but the app isn’t open (or it was quit from the tray). Open it, then tap Retry.'], unreachable: ['Can’t reach the PC', 'It may be asleep or off, or on a different network. Wake it up and check that Collection Sorter is open with “Let my phone connect” on. A VPN on the phone can also hide the PC.'] }[info.why] || ['Can’t reach the PC', ''];
+  page.innerHTML = `<div class="brand">${LOGO}<div><h1>${esc(why[0])}</h1><p>${esc(info.pc || 'Your PC')}</p></div></div><p>${esc(why[1])}</p>
+    <button class="pri" id="retry">Retry</button><div class="grow"></div><button id="other">Pair again or with another PC</button>`;
+  $('#retry').onclick = () => N.retry(); $('#other').onclick = () => N.forgetPc();
+}
+function connecting() { page.innerHTML = `<div class="grow"></div><div class="center">${LOGO}<div class="spin"></div><p>Connecting to ${esc(info.pc || 'your PC')}…</p></div><div class="grow"></div>`; }
+function pairing() { page.innerHTML = `<div class="grow"></div><div class="center">${LOGO}<div class="spin"></div><p>Pairing with ${esc(info.name || 'your PC')}…</p></div><div class="grow"></div>`; }
+// the app changes screens by changing the address after # (the page itself is not loaded again)
+function render() { readHash(); ({ setup, offline, connecting, pairing }[screen] || setup)(); }
+window.addEventListener('hashchange', render); render();
+window.mBack = () => { if (screen === 'setup' && !$('#scan')) { setup(); return true; } return false; };
+</script>
+</body>
+</html>

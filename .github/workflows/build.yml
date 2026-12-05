@@ -54,3 +54,54 @@ jobs:
           name: Collection Sorter v${{ steps.ver.outputs.version }}
           files: dist/*.zip
           overwrite_files: true
+
+  # The phone app: built on Linux, signed with the key in the repo secrets (ANDROID_KEYSTORE = the .jks file as
+  # base64, ANDROID_KEYSTORE_PASSWORD), and added to the same release, so updates install over each other.
+  android:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Signing key
+        id: key
+        shell: bash
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE }}
+          KSP: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$KSP" ]; then
+            echo "::warning::No ANDROID_KEYSTORE / ANDROID_KEYSTORE_PASSWORD secrets: the phone app is not built. Add them (README-WINDOWS.txt, 'The phone app') and run this again."
+            echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+          ALIAS=$(keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KSP" 2>/dev/null | grep -i "PrivateKeyEntry" | head -1 | cut -d, -f1)
+          test -n "$ALIAS" || { echo "::error::Could not read the key in ANDROID_KEYSTORE with ANDROID_KEYSTORE_PASSWORD."; exit 1; }
+          echo "alias=$ALIAS" >> "$GITHUB_OUTPUT"; echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build the APK
+        if: steps.key.outputs.ok == 'true'
+        working-directory: android
+        env:
+          CS_KEYSTORE: ${{ runner.temp }}/release.jks
+          CS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          CS_KEY_ALIAS: ${{ steps.key.outputs.alias }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          V=$(node -p "require('../package.json').version")
+          mkdir -p ../dist && cp app/build/outputs/apk/release/app-release.apk "../dist/CollectionSorter-v$V-android.apk"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+
+      - name: Add it to the release
+        if: steps.key.outputs.ok == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          files: dist/*.apk
+          overwrite_files: true

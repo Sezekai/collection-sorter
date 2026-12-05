@@ -33,6 +33,8 @@ const DEFAULTS = {
   keptReferenceRoots: [],         // removed example folders whose already-learned data is kept (never scanned again)
   refs: { maxPerFolder: 150, perFolder: {} },    // examples learned per folder (evenly sampled); perFolder overrides it for a named folder
   models: { dir: '' },
+  phone: { enabled: false, port: 47815 },   // the phone app: paired phones on the home network can use the app (engine/phone.js)
+  closeToTray: true,                        // closing the window keeps the app running in the tray (so the phone can still connect)
 };
 
 function deepMerge(a, b) {

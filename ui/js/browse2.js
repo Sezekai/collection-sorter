@@ -71,14 +71,12 @@ Object.assign(Browse, {
   // Delete: to the Recycle Bin through Windows (never deleted for good). Without the Recycle Bin nothing is deleted.
   async recycle(ids) {
     ids = ids || this.ids(); if (!ids.length) return;
-    if (!(window.csNative && window.csNative.trash)) return toast('The Recycle Bin can only be reached from the desktop app, so nothing was deleted.', true);
     const its = RV.items.filter((i) => ids.includes(i.id)); if (!its.length) return;
-    if (its.length > 1 && !(await confirmBox(`Send ${fmtNum(its.length)} files to the Recycle Bin?`, 'You can restore them from the Recycle Bin. Nothing is deleted for good.', 'Send to Recycle Bin', true))) return;
-    let res; try { res = await window.csNative.trash(its.map((i) => i.path)); } catch (e) { return toast('Could not reach the Recycle Bin: ' + e.message + '. Nothing was deleted.', true); }
-    const okPaths = new Set(res.filter((r) => r.ok).map((r) => r.file)); const okIds = its.filter((i) => okPaths.has(i.path)).map((i) => i.id);
-    if (okIds.length) { try { await api('/deleted', { ids: okIds }); } catch { /* recorded next scan */ } this.removeIds(okIds); refreshState(); }
-    const bad = res.filter((r) => !r.ok);
-    toast(bad.length ? `${okIds.length} sent to the Recycle Bin. ${bad.length} could not be sent, so they were left alone: ${bad[0].error}` : `${okIds.length === 1 ? 'Sent' : fmtNum(okIds.length) + ' sent'} to the Recycle Bin.`, !!bad.length);
+    if (its.length > 1 && !(await confirmBox(`Send ${fmtNum(its.length)} files to the Recycle Bin?`, 'You can restore them from the Recycle Bin on the PC. Nothing is deleted for good.', 'Send to Recycle Bin', true))) return;
+    // the PC's desktop shell does it (from the window or a phone alike); nothing is ever deleted for good
+    let r; try { r = await api('/trash', { ids: its.map((i) => i.id) }); } catch (e) { return toast('Could not reach the Recycle Bin: ' + e.message + '. Nothing was deleted.', true); }
+    if (r.ids.length) { this.removeIds(r.ids); refreshState(); }
+    toast(r.failed ? `${r.recycled ? r.recycled + ' sent to the Recycle Bin. ' : ''}${r.failed} could not be sent, so ${r.failed === 1 ? 'it was' : 'they were'} left alone: ${r.error}` : `${r.recycled === 1 ? 'Sent' : fmtNum(r.recycled) + ' sent'} to the Recycle Bin.`, !!r.failed);
   },
 });
 

@@ -1,0 +1,331 @@
+package com.sezekai.collectionsorter
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import com.google.zxing.integration.android.IntentIntegrator
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.ConnectException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * Collection Sorter for Android: finds the PC on the home Wi-Fi, pairs with it once, then shows the PC app's
+ * phone screens (served by the PC) full-screen. Everything the app does happens on the PC; this is the window.
+ *  - Pairing: the QR code or the 6-digit code from the PC's Settings → Phone. The phone keeps its key here.
+ *  - Finding the PC: the address it had last time, else a broadcast on the Wi-Fi (the PC answers with its name).
+ *  - When the PC can't be reached it says why (no Wi-Fi, the app isn't running, the PC is asleep or off), with Retry.
+ */
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private lateinit var root: FrameLayout
+    private val prefs by lazy { getSharedPreferences("cs", Context.MODE_PRIVATE) }
+    private val io = Executors.newCachedThreadPool()
+    private val ui = Handler(Looper.getMainLooper())
+    private var onPc = false
+    private var pcBase = ""
+    private var fullView: View? = null
+    private var fullCb: WebChromeClient.CustomViewCallback? = null
+    private var connecting = false
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        root = FrameLayout(this)
+        web = WebView(this)
+        root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        setContentView(root)
+        WebView.setWebContentsDebuggingEnabled(true)
+        with(web.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            setSupportZoom(false)
+            builtInZoomControls = false
+            textZoom = 100
+            allowFileAccess = true
+        }
+        web.setBackgroundColor(Color.parseColor("#0A0A0B"))
+        CookieManager.getInstance().setAcceptCookie(true)
+        web.addJavascriptInterface(Bridge(), "CSPhone")
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                val u = req.url
+                if (u.scheme == "csorter") { handleLink(u); return true }
+                if (u.scheme == "file" || (pcBase.isNotEmpty() && u.toString().startsWith(pcBase))) return false
+                try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: ActivityNotFoundException) { }
+                return true
+            }
+            override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
+                if (req.isForMainFrame && onPc) { onPc = false; connect() }
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            // full-screen videos
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                fullView = view; fullCb = callback
+                root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                web.visibility = View.GONE
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+            override fun onHideCustomView() { leaveFull() }
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        val link = intent?.data
+        if (link != null && link.scheme == "csorter") handleLink(link) else start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.data?.let { if (it.scheme == "csorter") handleLink(it) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (onPc) web.evaluateJavascript("window.refreshState && refreshState()", null)
+        else if (key().isNotEmpty() && !connecting && web.url?.contains("#offline") == true) connect()
+    }
+
+    private fun leaveFull() {
+        val v = fullView ?: return
+        root.removeView(v); fullView = null; web.visibility = View.VISIBLE
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = 0
+        fullCb?.onCustomViewHidden(); fullCb = null
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (fullView != null) { leaveFull(); return }
+        // the page closes what is open (a sheet, the viewer, the menu, the selection) or goes back to Art first
+        web.evaluateJavascript("(function(){try{return (window.mBack&&mBack())?'1':'0'}catch(e){return '0'}})()") { r ->
+            if (r == null || !r.contains("1")) moveTaskToBack(true)
+        }
+    }
+
+    // ---------------- where the PC is ----------------
+    private fun key() = prefs.getString("key", "") ?: ""
+    private fun port() = prefs.getInt("port", 47815)
+    private fun hosts() = (prefs.getString("hosts", "") ?: "").split(",").filter { it.isNotBlank() }
+
+    private fun start() { if (key().isEmpty()) showLocal("setup") else connect() }
+
+    private fun showLocal(screen: String, info: JSONObject = JSONObject()) {
+        ui.post {
+            onPc = false; pcBase = ""
+            setBars("#0A0A0B")
+            info.put("pc", prefs.getString("pcName", "") ?: "")
+            web.loadUrl("file:///android_asset/setup.html#" + screen + ":" + Uri.encode(info.toString()))
+        }
+    }
+
+    private class Hello(val ok: Boolean, val paired: Boolean, val refused: Boolean, val json: JSONObject?)
+
+    private fun hello(host: String, port: Int, timeout: Int = 2500): Hello {
+        return try {
+            val c = URL("http://$host:$port/phone/hello").openConnection() as HttpURLConnection
+            c.connectTimeout = timeout; c.readTimeout = timeout + 1500
+            if (key().isNotEmpty()) c.setRequestProperty("x-device", key())
+            val body = c.inputStream.bufferedReader().readText(); c.disconnect()
+            val j = JSONObject(body)
+            if (j.optString("app") != "collection-sorter") Hello(false, false, false, null) else Hello(true, j.optBoolean("paired"), false, j)
+        } catch (e: ConnectException) { Hello(false, false, true, null) } catch (e: Exception) { Hello(false, false, false, null) }
+    }
+
+    private fun onWifi(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    /** Try the addresses the PC had before; if none answers, look for it on the Wi-Fi (its address may have changed). */
+    private fun connect() {
+        if (connecting) return
+        connecting = true
+        showLocal("connecting")
+        io.execute {
+            try {
+                var refused = false
+                for (h in hosts()) {
+                    val r = hello(h, port())
+                    if (r.ok) { if (r.paired) { openPc(h, port()); return@execute } else { removed(); return@execute } }
+                    if (r.refused) refused = true
+                }
+                val pcId = prefs.getString("pcId", "") ?: ""
+                for (d in discover(1800)) {
+                    if (pcId.isNotEmpty() && d.optString("id") != pcId) continue
+                    val h = d.getString("host"); val p = d.optInt("port", port())
+                    val r = hello(h, p)
+                    if (r.ok && r.paired) { prefs.edit().putString("hosts", (listOf(h) + hosts().filter { it != h }).take(4).joinToString(",")).putInt("port", p).apply(); openPc(h, p); return@execute }
+                    if (r.ok && !r.paired) { removed(); return@execute }
+                }
+                val why = when { !onWifi() -> "nowifi"; refused -> "notrunning"; else -> "unreachable" }
+                showLocal("offline", JSONObject().put("why", why))
+            } finally { connecting = false }
+        }
+    }
+
+    private fun removed() {
+        prefs.edit().remove("key").apply()
+        showLocal("setup", JSONObject().put("removed", true))
+    }
+
+    private fun openPc(host: String, port: Int) {
+        val base = "http://$host:$port"
+        ui.post {
+            val cm = CookieManager.getInstance()
+            cm.setCookie(base, "csd=${key()}; Path=/; Max-Age=315360000")
+            cm.flush()
+            pcBase = base; onPc = true
+            web.loadUrl("$base/m.html")
+        }
+    }
+
+    // ---------------- finding PCs on the Wi-Fi ----------------
+    private fun discover(ms: Int): List<JSONObject> {
+        val found = LinkedHashMap<String, JSONObject>()
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val lock = wifi.createMulticastLock("cs-discovery")
+        try {
+            lock.setReferenceCounted(false); lock.acquire()
+            DatagramSocket().use { s ->
+                s.broadcast = true; s.soTimeout = 300
+                val msg = "CSDISCOVER1".toByteArray()
+                val targets = mutableListOf(InetAddress.getByName("255.255.255.255"))
+                try {
+                    @Suppress("DEPRECATION") val d = wifi.dhcpInfo
+                    if (d != null && d.ipAddress != 0) {
+                        val bc = (d.ipAddress and d.netmask) or d.netmask.inv()
+                        targets.add(InetAddress.getByAddress(byteArrayOf((bc and 0xff).toByte(), (bc shr 8 and 0xff).toByte(), (bc shr 16 and 0xff).toByte(), (bc shr 24 and 0xff).toByte())))
+                    }
+                } catch (_: Exception) { }
+                val end = System.currentTimeMillis() + ms
+                var sent = 0L
+                val buf = ByteArray(2048)
+                while (System.currentTimeMillis() < end) {
+                    if (System.currentTimeMillis() - sent > 600) { sent = System.currentTimeMillis(); for (t in targets) try { s.send(DatagramPacket(msg, msg.size, t, 47816)) } catch (_: Exception) { } }
+                    try {
+                        val p = DatagramPacket(buf, buf.size); s.receive(p)
+                        val j = JSONObject(String(p.data, 0, p.length))
+                        if (j.optString("app") == "collection-sorter") { j.put("host", p.address.hostAddress); found[j.optString("id") + "@" + p.address.hostAddress] = j }
+                    } catch (_: SocketTimeoutException) { } catch (_: Exception) { }
+                }
+            }
+        } catch (_: Exception) { } finally { try { lock.release() } catch (_: Exception) { } }
+        // one entry per PC (it may answer on more than one address)
+        return found.values.groupBy { it.optString("id") }.map { it.value.first() }
+    }
+
+    // ---------------- pairing ----------------
+    private fun pair(hostsIn: List<String>, port: Int, code: String, name: String, cb: (String?) -> Unit) {
+        io.execute {
+            var err: String? = "Couldn't reach the PC at ${hostsIn.joinToString(" or ")}. Is this phone on the same Wi-Fi?"
+            for (h in hostsIn) {
+                try {
+                    val c = URL("http://$h:$port/phone/pair").openConnection() as HttpURLConnection
+                    c.connectTimeout = 3000; c.readTimeout = 6000; c.requestMethod = "POST"; c.doOutput = true
+                    c.setRequestProperty("content-type", "application/json")
+                    c.outputStream.use { it.write(JSONObject().put("code", code).put("name", name).toString().toByteArray()) }
+                    val ok = c.responseCode in 200..299
+                    val body = (if (ok) c.inputStream else c.errorStream).bufferedReader().readText()
+                    val j = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+                    if (!ok) { err = j.optString("error", "The PC said no (${c.responseCode})."); if (c.responseCode != 404) break else continue }
+                    val info = hello(h, port)
+                    prefs.edit().putString("key", j.getString("key")).putString("hosts", h).putInt("port", port)
+                        .putString("pcName", info.json?.optString("name") ?: h).putString("pcId", info.json?.optString("id") ?: "").apply()
+                    err = null
+                    break
+                } catch (e: Exception) { /* try the next address */ }
+            }
+            ui.post { cb(err) }
+            if (err == null) connect()
+        }
+    }
+
+    private fun handleLink(u: Uri) {
+        val hs = (u.getQueryParameter("h") ?: "").split(",").filter { it.isNotBlank() }
+        val p = u.getQueryParameter("p")?.toIntOrNull() ?: 47815
+        val code = u.getQueryParameter("c") ?: ""
+        if (hs.isEmpty() || code.isEmpty()) { showLocal("setup", JSONObject().put("error", "That QR code isn't a Collection Sorter pairing code.")); return }
+        showLocal("pairing", JSONObject().put("name", u.getQueryParameter("n") ?: ""))
+        pair(hs, p, code, phoneName()) { e -> if (e != null) showLocal("setup", JSONObject().put("error", e)) }
+    }
+
+    private fun phoneName(): String {
+        val n = try { Settings.Global.getString(contentResolver, "device_name") } catch (_: Exception) { null }
+        return if (!n.isNullOrBlank()) n else "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val r = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (r != null) { r.contents?.let { handleLink(Uri.parse(it)) }; return }
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun setBars(color: String) {
+        try { val c = Color.parseColor(color); window.statusBarColor = c; window.navigationBarColor = c } catch (_: Exception) { }
+    }
+
+    // ---------------- what the pages can ask for ----------------
+    inner class Bridge {
+        @JavascriptInterface fun haptic() {
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            try { if (Build.VERSION.SDK_INT >= 29) v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)) else v.vibrate(VibrationEffect.createOneShot(12, 80)) } catch (_: Exception) { }
+        }
+        @JavascriptInterface fun setBars(color: String) { ui.post { this@MainActivity.setBars(color) } }
+        @JavascriptInterface fun repair() { prefs.edit().remove("key").apply(); showLocal("setup", JSONObject().put("removed", true)) }
+        @JavascriptInterface fun phoneName(): String = this@MainActivity.phoneName()
+        @JavascriptInterface fun retry() { ui.post { connect() } }
+        @JavascriptInterface fun scan() {
+            ui.post {
+                IntentIntegrator(this@MainActivity).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setPrompt("Point at the QR code in the PC's Settings → Phone").setBeepEnabled(false).setOrientationLocked(false).initiateScan()
+            }
+        }
+        @JavascriptInterface fun discover() {
+            io.execute {
+                val list = JSONArray(); for (d in discover(2200)) list.put(d)
+                ui.post { web.evaluateJavascript("window.found && found(${JSONObject.quote(list.toString())})", null) }
+            }
+        }
+        @JavascriptInterface fun pair(host: String, port: Int, code: String, name: String) {
+            pair(listOf(host.trim()), port, code.filter { it.isDigit() }, name.ifBlank { phoneName() }) { e ->
+                web.evaluateJavascript("window.pairDone && pairDone(${JSONObject.quote(e ?: "")})", null)
+            }
+        }
+        @JavascriptInterface fun forgetPc() { prefs.edit().clear().apply(); showLocal("setup") }
+    }
+}

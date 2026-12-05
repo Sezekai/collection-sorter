@@ -23,6 +23,19 @@ WHERE THINGS ARE
 - Settings > Storage shows every location with its size, and can open, move or clear each one.
 - Look (in the side menu) changes the sizes (Ctrl + plus / minus / 0 too), theme, colours, fonts and corners; themes can be exported and imported.
 
+THE PHONE APP (Android)
+1. On the PC: Settings > Phone, turn on "Let my phone connect". Windows asks about the network: allow it on private networks.
+2. On the phone, download CollectionSorter-v<version>-android.apk from the same release page as this zip and install it
+   (Android asks once to allow installing from your browser or Files app).
+3. Open it, tap "Scan the code" and point it at the QR code from Settings > Phone > Pair a phone
+   (or pick your PC from the list and type the 6-digit code).
+- The phone works while it is on the same Wi-Fi as the PC and Collection Sorter is running. Closing the window keeps it
+  running in the tray (right-click the tray icon > Quit to stop it); Settings > Phone can make closing quit instead.
+- Settings > Phone lists the paired phones and removes them.
+- Updates: install the new APK over the old one (the app and the PC should have the same version).
+- Building the APK yourself needs two repo secrets: ANDROID_KEYSTORE (the .jks file as base64) and
+  ANDROID_KEYSTORE_PASSWORD - the same key as Shiori's works.
+
 UPDATING
 Unzip the new version over the old one (replace App\). Settings, models and everything you've taught it stay.
 
