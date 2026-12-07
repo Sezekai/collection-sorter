@@ -19,6 +19,8 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -58,6 +60,8 @@ class MainActivity : Activity() {
     private var fullView: View? = null
     private var fullCb: WebChromeClient.CustomViewCallback? = null
     private var connecting = false
+    private var immersive = false
+    private var insetsJs = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,6 +91,7 @@ class MainActivity : Activity() {
                 try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: ActivityNotFoundException) { }
                 return true
             }
+            override fun onPageFinished(view: WebView, url: String) { if (insetsJs.isNotEmpty()) view.evaluateJavascript(insetsJs, null) }
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
                 if (req.isForMainFrame && onPc) { onPc = false; connect() }
             }
@@ -97,12 +102,11 @@ class MainActivity : Activity() {
                 fullView = view; fullCb = callback
                 root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 web.visibility = View.GONE
-                @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                val was = immersive; goImmersive(true); immersive = was
             }
             override fun onHideCustomView() { leaveFull() }
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        edgeToEdge()
         val link = intent?.data
         if (link != null && link.scheme == "csorter") handleLink(link) else start()
     }
@@ -118,11 +122,51 @@ class MainActivity : Activity() {
         else if (key().isNotEmpty() && !connecting && web.url?.contains("#offline") == true) connect()
     }
 
+    // ---------------- drawing behind the status bar, the navigation bar and the camera cut-out ----------------
+    // The pages pad themselves with the sizes sent here (--sat/--sab/--sal/--sar, in CSS pixels), so a picture in
+    // the viewer can fill the whole screen, notch included, while buttons stay clear of it.
+    @Suppress("DEPRECATION")
+    private fun edgeToEdge() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) { window.isNavigationBarContrastEnforced = false; window.isStatusBarContrastEnforced = false }
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+        else window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            val d = resources.displayMetrics.density
+            var t: Int; var b: Int; var l: Int; var r: Int
+            if (Build.VERSION.SDK_INT >= 30) {
+                val i = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                t = i.top; b = i.bottom; l = i.left; r = i.right
+            } else { t = ins.systemWindowInsetTop; b = ins.systemWindowInsetBottom; l = ins.systemWindowInsetLeft; r = ins.systemWindowInsetRight }
+            // the on-screen keyboard is not a bar: the page is resized for it instead
+            if (Build.VERSION.SDK_INT >= 30) { val ime = ins.getInsets(WindowInsets.Type.ime()).bottom; if (ime > 0) { b = 0; v.setPadding(0, 0, 0, ime) } else v.setPadding(0, 0, 0, 0) }
+            insetsJs = "(function(s){s.setProperty('--sat','${t / d}px');s.setProperty('--sab','${b / d}px');s.setProperty('--sal','${l / d}px');s.setProperty('--sar','${r / d}px');document.documentElement.classList.add('insets')})(document.documentElement.style)"
+            web.evaluateJavascript(insetsJs, null)
+            ins
+        }
+    }
+
+    /** Full screen: the status and navigation bars hide (a swipe from the edge brings them back for a moment). */
+    @Suppress("DEPRECATION")
+    private fun goImmersive(on: Boolean) {
+        immersive = on
+        if (Build.VERSION.SDK_INT >= 30) {
+            val c = window.insetsController ?: return
+            if (on) { c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; c.hide(WindowInsets.Type.systemBars()) } else c.show(WindowInsets.Type.systemBars())
+        } else {
+            val base = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            window.decorView.systemUiVisibility = if (on) base or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else base
+        }
+    }
+
     private fun leaveFull() {
         val v = fullView ?: return
         root.removeView(v); fullView = null; web.visibility = View.VISIBLE
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = 0
+        goImmersive(immersive)
         fullCb?.onCustomViewHidden(); fullCb = null
     }
 
@@ -145,7 +189,7 @@ class MainActivity : Activity() {
     private fun showLocal(screen: String, info: JSONObject = JSONObject()) {
         ui.post {
             onPc = false; pcBase = ""
-            setBars("#0A0A0B")
+            setBars("#0A0A0B"); goImmersive(false)
             info.put("pc", prefs.getString("pcName", "") ?: "")
             web.loadUrl("file:///android_asset/setup.html#" + screen + ":" + Uri.encode(info.toString()))
         }
@@ -296,7 +340,15 @@ class MainActivity : Activity() {
     }
 
     private fun setBars(color: String) {
-        try { val c = Color.parseColor(color); window.statusBarColor = c; window.navigationBarColor = c } catch (_: Exception) { }
+        try {
+            val c = Color.parseColor(color)
+            val light = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) > 150
+            root.setBackgroundColor(c); web.setBackgroundColor(c)
+            if (Build.VERSION.SDK_INT >= 30) {
+                val f = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                window.insetsController?.setSystemBarsAppearance(if (light) f else 0, f)
+            }
+        } catch (_: Exception) { }
     }
 
     // ---------------- what the pages can ask for ----------------
@@ -306,6 +358,7 @@ class MainActivity : Activity() {
             try { if (Build.VERSION.SDK_INT >= 29) v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)) else v.vibrate(VibrationEffect.createOneShot(12, 80)) } catch (_: Exception) { }
         }
         @JavascriptInterface fun setBars(color: String) { ui.post { this@MainActivity.setBars(color) } }
+        @JavascriptInterface fun immersive(on: Boolean) { ui.post { goImmersive(on) } }
         @JavascriptInterface fun repair() { prefs.edit().remove("key").apply(); showLocal("setup", JSONObject().put("removed", true)) }
         @JavascriptInterface fun phoneName(): String = this@MainActivity.phoneName()
         @JavascriptInterface fun retry() { ui.post { connect() } }
