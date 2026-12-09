@@ -195,6 +195,15 @@ try:
         check('choosing a folder opens the PC folder browser on the phone', pg.locator('#pf_body .mrow').count()>0 and ROOT in pg.inner_text('#pf_body'))
         pg.locator('#pf_body .mrow', has_text='Zelda').click(); pg.wait_for_timeout(600); pg.click('#pf_use'); pg.wait_for_timeout(300)
         check('…and returns the folder chosen', pg.evaluate('window._pick.then(r=>r.path)').replace('\\','/').endswith('/dest/Zelda'))
+        # the phone's look is its own: changing it there leaves the PC's alone
+        pc_before=api('/appearance'); pg.evaluate("location.hash='#look'"); pg.wait_for_timeout(1200)
+        check('the phone Look screen says it is the phone\'s own', pg.locator('#mlooknote').count()==1)
+        check('the phone starts with touch-sized text and buttons', pg.evaluate('LOOK.sizes.text')==14 and pg.evaluate('LOOK.sizes.control')==40, pg.evaluate('LOOK.sizes'))
+        pg.evaluate("setSizes({...LOOK.sizes, scale: 80, text: 12})"); pg.evaluate("T && 1"); pg.wait_for_timeout(1000)
+        pc_after=api('/appearance'); ph=req(L+'/api/appearance',h=H)[1]
+        check('sizes changed on the phone stay on the phone', ph.get('sizes',{}).get('scale')==80 and (pc_after.get('sizes') or {}).get('scale')==(pc_before.get('sizes') or {}).get('scale') and pc_after.get('sizes')==pc_before.get('sizes'), (ph.get('sizes'), pc_before.get('sizes'), pc_after.get('sizes')))
+        check('…and buttons stay big enough to touch', int(pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ch')").replace('px',''))>=36)
+        pg.evaluate("setSizes({...LOOK.sizes, scale: 100, text: 14})"); pg.wait_for_timeout(500)
         # Settings → Phone on the phone: who it is, no pairing controls
         pg.evaluate("location.hash='#settings'"); pg.wait_for_timeout(900); pg.click('[data-sec=phone]'); pg.wait_for_timeout(900)
         check('Settings → Phone on the phone shows this phone, without pairing controls', 'Magic V3' in pg.inner_text('#view') and pg.locator('#ph_pair').count()==0 and pg.locator('#ph_forget').count()==1)

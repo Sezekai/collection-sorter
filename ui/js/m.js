@@ -20,11 +20,16 @@ const saveMP = () => { try { localStorage.setItem('cs_view', JSON.stringify(MP()
 const SIZES = [78, 104, 136, 180];          // thumbnail target widths (CSS px): 5 / 4 / 3 / 2 across on the outer screen, 10 / 8 / 6 / 4 unfolded
 const SIZE_NAMES = ['Small', 'Medium', 'Large', 'Huge'];
 
-// ---- sizes: compact, but touch targets stay ≥ 40 px ----
+// ---- sizes: the phone's own (Look → Sizes on the phone changes these, never the PC's). Touch targets stay ≥ 36 px,
+//      and "Overall size" scales the sizes themselves (no page zoom, which would break the full-screen layout) ----
+const PHONE_SIZES = { text: 14, heading: 130, menuText: 15, menuIcon: 20, brand: 26, icon: 18, control: 40, row: 40, scale: 100 };
+const pcNormSizes = normSizes;
+normSizes = function (z) { return pcNormSizes(z || PHONE_SIZES); };
 applySizes = function () {
-  const st = document.documentElement.style;
-  const set = { fs: 14, 'fs-s': 12.5, 'fs-xs': 11.5, 'fs-h': 15.5, 'fs-t': 18, 'nav-fs': 15, 'nav-ic': 20, brand: 26, ic: 18, ch: 40, rh: 40, 'ch-s': 34, chip: 22, tb: 48, sb: 40 };
-  for (const [k, v] of Object.entries(set)) st.setProperty('--' + k, v + 'px');
+  const z = LOOK.sizes || (LOOK.sizes = normSizes(null)); const f = z.scale / 100; const st = document.documentElement.style;
+  const set = { fs: z.text, 'fs-s': z.text * 0.89, 'fs-xs': z.text * 0.82, 'fs-h': z.text * 1.1, 'fs-t': (z.text * z.heading) / 100, 'nav-fs': z.menuText, 'nav-ic': z.menuIcon, brand: z.brand, ic: z.icon,
+    ch: Math.max(36, z.control), rh: Math.max(36, z.row), 'ch-s': Math.max(30, z.control - 6), chip: Math.max(20, z.text * 1.6), tb: 48, sb: 40 };
+  for (const [k, v] of Object.entries(set)) st.setProperty('--' + k, Math.round(v * (k === 'ch' || k === 'rh' || k === 'ch-s' ? Math.max(1, f) : f)) + 'px');
   st.setProperty('--zoom', '1'); st.zoom = '';
   try { const bg = LOOK.current.background; document.querySelector('meta[name=theme-color]').content = bg.ground; native('setBars', bg.ground); } catch { /* default colour */ }
 };
@@ -565,6 +570,10 @@ function vGestures(stage) {
 // =====================================================================================
 //  BACK: closes what is open, one step at a time (the phone's back gesture, and the browser's)
 // =====================================================================================
+function lookNote() {
+  const v = $('#view'); if (!v || $('#mlooknote', v)) return;
+  v.insertAdjacentHTML('afterbegin', '<div class="mnote" id="mlooknote"><b>This phone\'s look.</b> Colours, fonts and sizes changed here are this phone\'s own; the PC keeps its own look.</div>');
+}
 function mBack() { if (mClose()) return true; if (curRoute() !== 'review') { location.hash = '#review'; return true; } return false; }
 function mClose() {
   if (!$('#modal').classList.contains('hidden')) { closeModal(); return true; }
@@ -578,7 +587,7 @@ function mClose() {
 window.mBack = mBack;
 window.addEventListener('hashchange', () => { if (PH.vopen) closeViewerNow(); if (PH.sheet) closeSheet(); }, true);
 const pcRoute = route;
-route = function (soft) { pcRoute(soft); mTop(); document.body.classList.toggle('isbrowse', !!(views[curRoute()] || {}).browse); const v = $('#view'); if (v && !soft) v.scrollTop = 0; };
+route = function (soft) { pcRoute(soft); mTop(); if (curRoute() === 'look') lookNote(); document.body.classList.toggle('isbrowse', !!(views[curRoute()] || {}).browse); const v = $('#view'); if (v && !soft) v.scrollTop = 0; };
 const pcUpdateNav = typeof updateNavBadges === 'function' ? updateNavBadges : () => {};
 updateNavBadges = function () { pcUpdateNav(); if (!(RV && RV.sel && RV.sel.size)) mTop(); };
 addEventListener('resize', () => { const w = wide(); if (w !== document.body.classList.contains('wide')) { document.body.classList.toggle('wide', w); if (PH.vopen) native('immersive', !w || MP().full || $('#mviewer').classList.contains('vfull')); } });

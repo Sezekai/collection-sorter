@@ -3,7 +3,7 @@
    sizes as --sat --sab --sal --sar (a browser uses env()). Compact sizes, touch targets ≥ 40 px.
    ===================================================================================== */
 :root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
-body.phone{--mtop-h:calc(48px + var(--sat));overscroll-behavior:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;height:100dvh;overflow:hidden;font-size:14px}
+body.phone{--mtop-h:calc(48px + var(--sat));overscroll-behavior:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;height:100dvh;overflow:hidden;font-size:var(--fs)}
 body.phone input,body.phone textarea,body.phone code,body.phone pre,body.phone .minfo{-webkit-user-select:text;user-select:text}
 body.phone #titlebar,body.phone #nav{display:none!important}
 body.phone #app{height:calc(100dvh - var(--mtop-h));padding:0 var(--sar) 0 var(--sal)}
@@ -14,10 +14,10 @@ body.phone .ic{flex:none}
 /* ---- top bar ---- */
 #mtop{height:var(--mtop-h);padding:var(--sat) calc(4px + var(--sar)) 0 calc(4px + var(--sal));display:flex;align-items:center;gap:2px;background:var(--ground);border-bottom:1px solid var(--line);position:relative;z-index:30}
 #mtop .mtitle{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;padding-left:4px;line-height:1.15}
-#mtop .mtitle b{font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mtop .mtitle b{font-size:var(--fs-t);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #mtop .mtitle small{font-size:12px;color:var(--faint);white-space:nowrap}
 .mic{width:42px;height:42px;min-height:42px!important;padding:0;border:0!important;background:transparent!important;border-radius:21px;display:inline-flex;align-items:center;justify-content:center;flex:none;position:relative;color:var(--text);box-shadow:none!important}
-.mic .ic{width:22px;height:22px}
+.mic .ic{width:calc(var(--ic) + 4px);height:calc(var(--ic) + 4px)}
 .mic:active{background:color-mix(in srgb,var(--text) 12%,transparent)!important}
 .mic .dot{position:absolute;top:5px;right:4px;min-width:15px;height:15px;border-radius:8px;background:var(--acc);color:var(--ground);font:700 10px/15px var(--font);font-style:normal;text-align:center;padding:0 3px}
 .mtext{border:0!important;background:transparent!important;color:var(--acc);font-weight:600;padding:0 12px;box-shadow:none!important}
@@ -47,8 +47,8 @@ body.phone #statusbar.res .on{flex:1 1 0}
 .mdbrand .logo svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2}
 #mdrawer nav{display:flex;flex-direction:column}
 .mdlabel{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);padding:12px 12px 4px}
-#mdrawer nav a{display:flex;align-items:center;gap:14px;height:42px;padding:0 12px;border-radius:21px;color:var(--text);text-decoration:none;font-size:14.5px}
-#mdrawer nav a .ic{width:20px;height:20px;color:var(--sec)}
+#mdrawer nav a{display:flex;align-items:center;gap:14px;height:calc(var(--nav-fs) * 2.8);padding:0 12px;border-radius:21px;color:var(--text);text-decoration:none;font-size:var(--nav-fs)}
+#mdrawer nav a .ic{width:var(--nav-ic);height:var(--nav-ic);color:var(--sec)}
 #mdrawer nav a span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #mdrawer nav a.on{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--acc);font-weight:600}#mdrawer nav a.on .ic{color:var(--acc)}
 #mdrawer nav a:active{background:var(--raised)}
@@ -180,7 +180,7 @@ body.wide #msheet.open .mspanel{transform:translate(-50%,0)}
 .mshd small{font-size:12px;color:var(--faint)}
 .msbody{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 10px 10px;overscroll-behavior:contain;display:flex;flex-direction:column}
 .mlist{display:flex;flex-direction:column}
-.mrow{display:flex;align-items:center;gap:14px;min-height:46px!important;height:auto;padding:6px 10px;border:0!important;border-radius:12px;background:transparent!important;text-align:left;justify-content:flex-start;font-weight:500;font-size:14.5px;width:100%;color:var(--text);box-shadow:none!important}
+.mrow{display:flex;align-items:center;gap:14px;min-height:46px!important;height:auto;padding:6px 10px;border:0!important;border-radius:12px;background:transparent!important;text-align:left;justify-content:flex-start;font-weight:500;font-size:var(--fs);width:100%;color:var(--text);box-shadow:none!important}
 .mrow span{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow-wrap:anywhere}
 .mrow small{font-size:12px;color:var(--faint);font-weight:400}
 .mrow small.why{flex:none;font-size:12px}
@@ -292,3 +292,5 @@ body.phone table.logtable td button{height:34px;min-height:34px}
 /* picture strips (sets, duplicates) scroll sideways inside their card */
 body.phone .strip{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
 body.phone .strip .m{flex:none}
+
+.mnote{background:color-mix(in srgb,var(--acc) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);border-radius:12px;padding:10px 12px;font-size:var(--fs-s);line-height:1.4}

@@ -627,8 +627,9 @@ async function api(req, res, u) {
   // ---------- the look: appearance.json, added fonts, theme files ----------
   if (p === '/api/appearance') {
     const A = require('./appearance');
-    if (m === 'POST') { A.write(await body(req)); return send(res, 200, { ok: true }); }
-    return send(res, 200, A.read() || {});
+    const who = fromPhone() || q.who === 'phone' ? 'phone' : 'pc';   // a phone changes only its own look
+    if (m === 'POST') { A.write(await body(req), who); return send(res, 200, { ok: true }); }
+    return send(res, 200, A.read(who) || {});
   }
   if (p === '/api/fonts') return send(res, 200, require('./appearance').fonts());
   if (p === '/api/fontfile') {

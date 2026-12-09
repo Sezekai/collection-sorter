@@ -7,18 +7,22 @@ const path = require('path');
 const crypto = require('crypto');
 const { DATA_DIR } = require('./settings');
 
-const FILE = () => path.join(DATA_DIR, 'appearance.json');
+// the PC window and the phones each have their own look (appearance.json / appearance-phone.json)
+const FILE = (who) => path.join(DATA_DIR, who === 'phone' ? 'appearance-phone.json' : 'appearance.json');
 const FONTS = () => path.join(DATA_DIR, 'fonts');
 const INDEX = () => path.join(FONTS(), 'index.json');
 const FONT_EXT = ['.ttf', '.otf', '.woff', '.woff2'];
 
-function read() {
-  try { return JSON.parse(fs.readFileSync(FILE(), 'utf8')); } catch { return null; }
+function read(who) {
+  try { return JSON.parse(fs.readFileSync(FILE(who), 'utf8')); } catch { /* none yet */ }
+  if (who !== 'phone') return null;
+  // a phone's first look: the PC's colours, fonts and saved themes; the phone's own sizes
+  const pc = read('pc'); if (!pc) return null; const { sizes, ...rest } = pc; return { ...rest, fromPc: true };
 }
-function write(data) {
-  const tmp = FILE() + '.tmp';
+function write(data, who) {
+  const tmp = FILE(who) + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, FILE());
+  fs.renameSync(tmp, FILE(who));
 }
 
 const WEIGHT_WORDS = [
