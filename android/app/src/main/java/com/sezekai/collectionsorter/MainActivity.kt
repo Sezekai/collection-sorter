@@ -379,6 +379,13 @@ class MainActivity : Activity() {
                 web.evaluateJavascript("window.pairDone && pairDone(${JSONObject.quote(e ?: "")})", null)
             }
         }
+        // this app's version (the PC's Settings → Version & updates compares it with the newest release)
+        @JavascriptInterface fun appVersion(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+        // open a web page (the download page) in the phone's browser
+        @JavascriptInterface fun openUrl(url: String) {
+            if (!url.startsWith("https://")) return
+            ui.post { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { } }
+        }
         @JavascriptInterface fun forgetPc() { prefs.edit().clear().apply(); showLocal("setup") }
     }
 }

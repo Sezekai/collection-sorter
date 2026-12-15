@@ -4,6 +4,7 @@
   await loadLook(); applyPanelPrefs(); buildNav(); setNav(PREFS.nav !== false);
   await refreshState(); connectEvents(); Status.draw(); if (S.job) { Status.job({ running: true, name: S.job }); showProgress(S.progress); }
   route(); navReplace(); setInterval(refreshState, 15000);
+  setTimeout(() => checkUpdates(), 2500); setInterval(() => checkUpdates(), 12 * 3600 * 1000);
 })();
 // the engine stopped (crash): say so in the app, with Restart and the log (no Windows pop-up)
 if (window.csNative && window.csNative.onEngine) window.csNative.onEngine((d) => {

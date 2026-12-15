@@ -92,8 +92,9 @@ function openDrawer() {
     <nav><div class="mdlabel">Review</div>${a('review', 'Art')}${a('real', 'Real life')}${a('unsorted', 'Unsorted')}${a('tags', 'Tags')}${a('sets', 'Connected sets')}${a('dupes', 'Duplicates')}
     <div class="mdlabel">Teach</div>${a('knows', 'What it knows')}${a('examples', 'Examples')}${a('rules', 'Rules & ranking')}${a('undo', 'Undo')}
     <div class="mdlabel">App</div>${a('setup', 'Setup')}${a('look', 'Look')}${a('settings', 'Settings')}<a href="#" id="md_log">${icon('log')}<span>Log</span></a><a href="#" id="md_refresh">${micon('refresh')}<span>Refresh</span></a></nav>
-    <div class="mdfoot">${fmtNum(c.files)} files · ${fmtNum(c.pending)} to review · ${fmtNum(c.moved)} moved</div></div><div class="mdshade"></div>`;
+    <div class="mdfoot">${fmtNum(c.files)} files · ${fmtNum(c.pending)} to review · ${fmtNum(c.moved)} moved<a href="#settings/updates" id="navver" class="navver"></a></div></div><div class="mdshade"></div>`;
   $('#mdrawer').classList.remove('hidden'); requestAnimationFrame(() => $('#mdrawer').classList.add('open')); PH.drawer = true; mPush();
+  updateVersionText(); $('#navver').onclick = () => closeDrawer();
   $('.mdshade').onclick = closeDrawer; $$('#mdrawer nav a[href^="#"]:not([href="#"])').forEach((x) => (x.onclick = () => closeDrawer()));
   $('#md_log').onclick = (e) => { e.preventDefault(); closeDrawer(); Log.open(); };
   $('#md_refresh').onclick = (e) => { e.preventDefault(); closeDrawer(); refreshState().then(() => route()); };
@@ -615,6 +616,8 @@ function showPair(removed) {
 // =====================================================================================
 //  START
 // =====================================================================================
+// this phone app's version (null when the phone screens are opened in a plain browser; phone apps before 1.8.3 could not say, and were 1.8.2 at most)
+function phoneAppVersion() { if (!window.CSPhone) return null; try { return CSPhone.appVersion ? String(CSPhone.appVersion()) : '1.8.2'; } catch { return '1.8.2'; } }
 (async () => {
   document.body.classList.toggle('wide', wide());
   try { const h = await (await fetch('/phone/hello')).json(); PH.pc = h.name; if (!h.paired) return showPair(false); } catch { /* opened from the PC itself (testing): no pairing */ }
@@ -623,4 +626,5 @@ function showPair(removed) {
   await refreshState(); await loadChoices(); connectEvents(); Status.draw(); if (S.job) { Status.job({ running: true, name: S.job }); showProgress(S.progress); }
   if (!location.hash) location.hash = '#review';
   route(); setInterval(refreshState, 20000);
+  setTimeout(() => checkUpdates(), 2500); setInterval(() => checkUpdates(), 12 * 3600 * 1000);
 })();

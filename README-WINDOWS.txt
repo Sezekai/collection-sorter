@@ -32,11 +32,13 @@ THE PHONE APP (Android)
 - The phone works while it is on the same Wi-Fi as the PC and Collection Sorter is running. Closing the window keeps it
   running in the tray (right-click the tray icon > Quit to stop it); Settings > Phone can make closing quit instead.
 - Settings > Phone lists the paired phones and removes them.
-- Updates: install the new APK over the old one (the app and the PC should have the same version).
+- Updates: the phone tells you too (Update opens the download page in the phone's browser). Install the new APK over the old one (the app and the PC should have the same version).
 - Building the APK yourself needs two repo secrets: ANDROID_KEYSTORE (the .jks file as base64) and
   ANDROID_KEYSTORE_PASSWORD - the same key as Shiori's works.
 
 UPDATING
+The app tells you when a newer version is out (a card at the bottom right, and Settings > Version & updates).
+Update opens the download page; the app never installs anything itself.
 Unzip the new version over the old one (replace App\). Settings, models and everything you've taught it stay.
 
 IF SOMETHING GOES WRONG

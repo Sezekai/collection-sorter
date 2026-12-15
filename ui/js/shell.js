@@ -26,7 +26,7 @@ const SCREEN_NAMES = { setup: 'Setup', review: 'Art', real: 'Real life', unsorte
 function buildNav() {
   const a = ([id, l, sub]) => `<a href="#${id}" data-r="${id}" class="${sub ? 'sub' : ''}" title="${esc(l)}">${icon(id)}<span>${l}</span><em class="nb" data-nb="${id}"></em></a>`;
   $('#nav').innerHTML = `<div class="brand"><span class="logo"><svg viewBox="0 0 24 24">${ICONS.logo}</svg></span><span>Collection Sorter</span></div><div class="navlist">${NAV.map((n) => `${n[0] === 'review' ? `<div class="navgrp" id="navgrp" title="Art and real photos / videos are reviewed separately">${icon('review')}<span>Review</span><em>▾</em></div>` : ''}${a(n)}`).join('')}</div>
-    <div class="grow"></div><div class="navlist navbottom">${a(['look', 'Look'])}${a(['settings', 'Settings'])}<a href="#" id="navkeys" title="Keyboard shortcuts (K)">${icon('keys')}<span>Keys</span></a><a href="#" id="navlog" title="The log (Ctrl + L)">${icon('log')}<span>Log</span></a></div><div id="navstats" class="navstats"></div>`;
+    <div class="grow"></div><div class="navlist navbottom">${a(['look', 'Look'])}${a(['settings', 'Settings'])}<a href="#" id="navkeys" title="Keyboard shortcuts (K)">${icon('keys')}<span>Keys</span></a><a href="#" id="navlog" title="The log (Ctrl + L)">${icon('log')}<span>Log</span></a></div><div id="navstats" class="navstats"></div><a href="#settings/updates" id="navver" class="navver" title="Version & updates"></a>`;
   $('#navgrp').onclick = () => { PREFS.revOpen = PREFS.revOpen === false; document.body.classList.toggle('revshut', PREFS.revOpen === false); savePrefs(); };
   document.body.classList.toggle('revshut', PREFS.revOpen === false);
   $('#navtoggle').innerHTML = icon('menu');

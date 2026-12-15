@@ -294,3 +294,8 @@ body.phone .strip{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
 body.phone .strip .m{flex:none}
 
 .mnote{background:color-mix(in srgb,var(--acc) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);border-radius:12px;padding:10px 12px;font-size:var(--fs-s);line-height:1.4}
+/* update available (phone): a bar above the bottom edge */
+body.phone #updbar{left:10px;right:10px;bottom:calc(var(--sab,0px) + 10px);max-width:none;padding:8px 8px 8px 12px;gap:8px}
+body.phone #updbar .ut b{font-size:14px}
+body.phone .mdfoot .navver{padding:4px 0 0}
+body.phone .vercard .vrow>span:first-child{min-width:120px}
