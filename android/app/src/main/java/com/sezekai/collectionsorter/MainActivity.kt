@@ -30,9 +30,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.core.content.FileProvider
 import com.google.zxing.integration.android.IntentIntegrator
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.ConnectException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -40,6 +43,7 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
@@ -351,6 +355,82 @@ class MainActivity : Activity() {
         } catch (_: Exception) { }
     }
 
+    // ---------------- updating this app (app-standards updates/UPDATES.md) ----------------
+    // The page asks (Settings → About, or the start-up message); this downloads the APK from GitHub, checks its size
+    // and SHA-256 against GitHub's, and opens Android's installer. Progress goes to the page: bar, %, MB, speed,
+    // time taken and left, and Stop. The first time, Android asks to allow installing from this app.
+    @Volatile private var apkStop = false
+    @Volatile private var apkBusy = false
+    private var apkFile: File? = null
+    private fun apkReport(o: JSONObject) { ui.post { web.evaluateJavascript("window.apkProgress && apkProgress(${JSONObject.quote(o.toString())})", null) } }
+    private fun apkDownload(url: String, size: Long, sha256: String, version: String) {
+        if (apkBusy) return
+        if (!url.startsWith("https://")) { apkReport(JSONObject().put("state", "error").put("message", "The download address isn't a GitHub one, so it wasn't used.")); return }
+        apkBusy = true; apkStop = false; apkFile = null
+        io.execute {
+            val dir = File(cacheDir, "update"); dir.deleteRecursively(); dir.mkdirs()
+            val file = File(dir, "CollectionSorter-v$version-android.apk")
+            val t0 = System.currentTimeMillis(); var got = 0L; var last = 0L
+            val samples = ArrayDeque<Pair<Long, Long>>()
+            try {
+                var u = URL(url); var conn: HttpURLConnection
+                var hops = 0
+                while (true) {   // GitHub sends the file from another address
+                    conn = u.openConnection() as HttpURLConnection
+                    conn.instanceFollowRedirects = false; conn.connectTimeout = 15000; conn.readTimeout = 30000
+                    conn.setRequestProperty("User-Agent", "Collection Sorter Android")
+                    val code = conn.responseCode
+                    if (code in 300..399 && hops < 6) { u = URL(u, conn.getHeaderField("Location")); conn.disconnect(); hops++; continue }
+                    if (code != 200) throw Exception("GitHub replied $code")
+                    break
+                }
+                val total = if (size > 0) size else conn.contentLengthLong
+                val md = MessageDigest.getInstance("SHA-256")
+                conn.inputStream.use { inp ->
+                    FileOutputStream(file).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (apkStop) throw InterruptedException()
+                            val n = inp.read(buf); if (n < 0) break
+                            out.write(buf, 0, n); md.update(buf, 0, n); got += n
+                            val now = System.currentTimeMillis()
+                            if (now - last >= 250) {
+                                last = now; samples.addLast(now to got); while (samples.size > 2 && now - samples.first().first > 5000) samples.removeFirst()
+                                val sp = if (samples.size >= 2) (samples.last().second - samples.first().second) * 1000.0 / maxOf(1L, samples.last().first - samples.first().first) else 0.0
+                                val o = JSONObject().put("state", "downloading").put("got", got).put("total", total).put("elapsedMs", now - t0).put("bytesPerSec", sp)
+                                if (sp > 0 && total > 0) o.put("leftMs", ((total - got) / sp * 1000).toLong())
+                                apkReport(o)
+                            }
+                        }
+                    }
+                }
+                if (size > 0 && file.length() != size) throw Exception("the download is ${file.length()} bytes but should be $size, so it's incomplete")
+                val hex = md.digest().joinToString("") { "%02x".format(it) }
+                if (sha256.isNotEmpty() && !hex.equals(sha256, ignoreCase = true)) throw Exception("the download doesn't match GitHub's fingerprint for it (it was damaged on the way)")
+                apkFile = file
+                apkReport(JSONObject().put("state", "ready").put("got", got).put("total", total).put("elapsedMs", System.currentTimeMillis() - t0))
+            } catch (e: InterruptedException) {
+                file.delete(); apkReport(JSONObject().put("state", "cancelled").put("message", "Stopped. Nothing was changed."))
+            } catch (e: Exception) {
+                file.delete(); apkReport(JSONObject().put("state", "error").put("message", "The update couldn't be downloaded: ${e.message ?: e.javaClass.simpleName}. Nothing was changed."))
+            } finally { apkBusy = false }
+        }
+    }
+    private fun apkInstall(): String {
+        val f = apkFile ?: return "Nothing has been downloaded yet."
+        if (!f.exists()) return "The download is gone; press Update again."
+        if (!packageManager.canRequestPackageInstalls()) {
+            try { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { }
+            return "permission"
+        }
+        return try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.updates", f)
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            "ok"
+        } catch (e: Exception) { "Android's installer couldn't be opened: ${e.message}" }
+    }
+
     // ---------------- what the pages can ask for ----------------
     inner class Bridge {
         @JavascriptInterface fun haptic() {
@@ -386,6 +466,9 @@ class MainActivity : Activity() {
             if (!url.startsWith("https://")) return
             ui.post { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { } }
         }
+        @JavascriptInterface fun apkDownload(url: String, size: Long, sha256: String, version: String) = this@MainActivity.apkDownload(url, size, sha256, version)
+        @JavascriptInterface fun apkCancel() { apkStop = true }
+        @JavascriptInterface fun apkInstall(): String = this@MainActivity.apkInstall()
         @JavascriptInterface fun forgetPc() { prefs.edit().clear().apply(); showLocal("setup") }
     }
 }

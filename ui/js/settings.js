@@ -4,9 +4,9 @@
 const GPU_PATHS = ['tagger.device', 'tagger.deviceId'];
 views.settings = {
   soft: false, sec: 'storage',
-  sections() { return [...SETTING_GROUPS.map((g) => ({ id: g.id, title: g.title, blurb: g.blurb })), { id: 'phone', title: 'Phone', blurb: 'Use the app from your phone over your home Wi-Fi.' }, { id: 'updates', title: 'Version & updates', blurb: 'Which version you have, and whether a newer one is out.' }, { id: 'storage', title: 'Storage', blurb: 'Every place Collection Sorter keeps anything, how big it is, and where it can go.' }, { id: 'gpu', title: 'GPU', blurb: 'The graphics card runs the AI; if it fails, the processor takes over.' }, { id: 'reset', title: 'Reset', blurb: 'Clear one part at a time. Your pictures and videos are never touched.' }]; },
+  sections() { return [...SETTING_GROUPS.map((g) => ({ id: g.id, title: g.title, blurb: g.blurb })), { id: 'phone', title: 'Phone', blurb: 'Use the app from your phone over your home Wi-Fi.' }, { id: 'about', title: 'About & updates', blurb: 'Which version you have, and updating to a newer one.' }, { id: 'storage', title: 'Storage', blurb: 'Every place Collection Sorter keeps anything, how big it is, and where it can go.' }, { id: 'gpu', title: 'GPU', blurb: 'The graphics card runs the AI; if it fails, the processor takes over.' }, { id: 'reset', title: 'Reset', blurb: 'Clear one part at a time. Your pictures and videos are never touched.' }]; },
   async render(el) {
-    const hs = (location.hash.split('/')[1] || '').trim(); if (hs) { this.sec = hs; history.replaceState(null, '', '#settings'); }   // #settings/updates opens that section
+    const hs = (location.hash.split('/')[1] || '').trim(); if (hs) { this.sec = hs === 'updates' ? 'about' : hs; history.replaceState(null, '', '#settings'); }   // #settings/about opens that section
     await refreshState(); const secs = this.sections(); if (!secs.some((x) => x.id === this.sec)) this.sec = 'storage';
     el.innerHTML = `<h1>Settings</h1><p class="sub">Changes apply straight away. Hover the ⓘ next to a setting for what it does and a good value.</p>
       ${S.safeMode ? `<div class="banner"><b>Safe mode</b><span>The app closed unexpectedly twice in a row, so it started with the graphics card off.</span><span class="grow"></span><button class="pri" id="st_safeoff">Turn the graphics card back on</button></div>` : ''}
@@ -19,7 +19,7 @@ views.settings = {
     if (this.sec === 'gpu') return this.gpu(body, sec);
     if (this.sec === 'reset') return this.reset(body, sec);
     if (this.sec === 'phone') return this.phone(body, sec);
-    if (this.sec === 'updates') return this.updates(body);
+    if (this.sec === 'about') return this.about(body);
     this.group(body, SETTING_GROUPS.find((g) => g.id === this.sec));
   },
   field(f, s) {
@@ -86,23 +86,37 @@ views.settings = {
     const cp = $('#st_copy'); if (cp) cp.onclick = () => navigator.clipboard.writeText(diag.text).then(() => toast('Report copied')).catch(() => toast('Could not copy', true));
     $$('[data-repair]', body).forEach((b) => (b.onclick = async () => { try { const r = await api('/repair', { what: b.dataset.repair }); toast(r.queued ? 'Repair is queued.' : 'Repairing… the status bar shows the progress.', 'info'); } catch (e) { toast(e.message, true); } }));
   },
-  // Settings → Version & updates: this version, the newest one, and the download page (you install it yourself)
-  async updates(body, force) {
+  // Settings → About & updates: the versions, Check for updates, Update to X (downloads here, then Restart now / When I quit)
+  async about(body, force) {
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
-    body.innerHTML = `<div class="card"><h2 style="margin:0">Version &amp; updates</h2><p class="small faint">${force ? 'Checking…' : 'Loading…'}</p></div>`;
+    if (!body.querySelector('.vercard')) body.innerHTML = `<div class="card"><h2 style="margin:0">About &amp; updates</h2><p class="small faint">${force ? 'Checking…' : 'Loading…'}</p></div>`;
     const s = await checkUpdates(force); if (!document.body.contains(body)) return;
     if (!s) { body.innerHTML = '<div class="card">Could not ask the engine.</div>'; return; }
-    const pv = typeof phoneAppVersion === 'function' ? phoneAppVersion() : null; const due = updatesDue();
-    const row = (label, v, old) => `<div class="vrow"><span>${esc(label)}</span><b>${esc(v || '—')}</b>${old ? '<span class="chip warn">update available</span>' : v ? '<span class="chip ok">up to date</span>' : ''}</div>`;
-    body.innerHTML = `<div class="card vercard"><h2 style="margin:0">Version &amp; updates</h2>
-      <div class="vlist">${row('This PC app', s.current, s.update)}${pv != null ? row('This phone app', pv || 'unknown', !!(pv && s.latest && verNewer(s.latest, pv))) : ''}
-        <div class="vrow"><span>Newest version</span><b>${esc(s.latest || '—')}</b><span class="faint small">${s.published ? 'released ' + esc(when(s.published)) : ''}</span></div></div>
-      <p class="small ${s.error ? 'bad' : 'faint'}">${s.error ? 'Could not check: ' + esc(s.error) + '.' : (due.length ? `A newer version is out. The download page has the Windows zip${s.zip ? ` (${fmtSize(s.zip.size)})` : ''} and the phone app${s.apk ? ` (${fmtSize(s.apk.size)})` : ''}; install them yourself.` : 'You have the newest version.')} <span class="faint">Checked ${esc(when(s.checked))}. The app also checks when it starts.</span></p>
-      <div class="row" style="gap:8px">${due.length ? '<button class="pri" id="vu_go">Update</button>' : ''}<button id="vu_check">Check now</button><button class="ghost" id="vu_page">Open the download page</button></div>
-      <p class="small faint" style="margin-top:10px">To update the PC app, unzip the new version over the old App folder (your settings and data are kept). To update the phone app, install the new APK over the old one. Keep both on the same version.</p></div>`;
-    const go = $('#vu_go', body); if (go) go.onclick = () => openDownloadPage();
-    $('#vu_page', body).onclick = () => openDownloadPage();
-    $('#vu_check', body).onclick = () => this.updates(body, true);
+    const draw = (s) => {
+      if (!document.body.contains(body)) { window.onUpdateInfo = null; return; }
+      const pv = myPhoneVersion(); const phoneDue = !!(pv && s.latest && s.apk && verNewer(s.latest, pv));
+      const row = (label, v, old) => `<div class="vrow"><span>${esc(label)}</span><b>${esc(v || '—')}</b>${old ? '<span class="chip warn">update available</span>' : v ? '<span class="chip ok">up to date</span>' : ''}</div>`;
+      const pr = s.progress || {};
+      let pc = '';
+      if (s.state === 'downloading') pc = `<h3 style="margin:14px 0 6px">Downloading ${esc(s.readyVersion || s.latest)}</h3>${progressHtml(pr.got, pr.total, pr.elapsed, pr.rate, pr.eta, 'vu_stop')}`;
+      else if (s.state === 'ready') pc = `<p class="small" style="margin-top:12px"><b>${esc(s.readyVersion)}</b> is downloaded and checked.</p><div class="row" style="gap:8px"><button class="pri" id="vu_now">Restart now</button><button id="vu_quit">When I quit</button></div>`;
+      else if (s.state === 'installing') pc = '<p class="small" style="margin-top:12px">Closing and updating…</p>';
+      else if (s.update) pc = `<div class="row" style="gap:8px;margin-top:12px"><button class="pri" id="vu_go">Update the PC app to ${esc(s.latest)}</button></div>${s.canUpdate ? `<p class="small warn">${esc(s.canUpdate)}</p>` : ''}`;
+      body.innerHTML = `<div class="card vercard"><h2 style="margin:0">About &amp; updates</h2>
+        <div class="vlist">${row('This PC app', s.current, s.update)}${pv != null ? row('This phone app', pv || 'unknown', phoneDue) : ''}
+          <div class="vrow"><span>Newest version</span><b>${esc(s.latest || '—')}</b><span class="faint small">${s.published ? 'released ' + esc(when(s.published)) : ''}</span></div></div>
+        ${s.update || phoneDue ? notesHtml(s) : ''}
+        ${pc}${phoneDue ? `<div class="row" style="gap:8px;margin-top:10px"><button class="${s.update ? '' : 'pri'}" id="vu_phone">Update the phone app to ${esc(s.latest)}</button></div>` : ''}
+        ${s.updateError ? `<p class="small bad">${esc(s.updateError)}</p>` : ''}
+        <p class="small ${s.error ? 'bad' : 'faint'}" style="margin-top:12px">${s.error ? 'Could not check: ' + esc(s.error) + '.' : (s.update || phoneDue ? 'A newer version is out.' : 'You have the newest version.')} <span class="faint">Checked ${esc(when(s.checked))}. It also checks when it starts and twice a day.</span></p>
+        <div class="row" style="gap:8px"><button id="vu_check">Check for updates</button><button class="ghost" id="vu_page">Open the download page</button></div>
+        <p class="small faint" style="margin-top:10px">Updating keeps your settings, models and everything it has learned (they live outside the App folder). By hand: download the zip and replace the App folder; on the phone, install the APK over the old one.</p></div>`;
+      const on = (id, f) => { const e = $('#' + id, body); if (e) e.onclick = f; };
+      on('vu_go', () => askUpdate('pc')); on('vu_phone', () => askUpdate('phone')); on('vu_page', () => openDownloadPage());
+      on('vu_check', () => this.about(body, true)); on('vu_stop', async () => { await api('/job', { action: 'cancel' }); toast('Stopping…', 'info'); });
+      on('vu_now', () => readyBox()); on('vu_quit', async () => { try { await api('/update/install', { when: 'quit' }); toast('The update goes in when you quit Collection Sorter.', 'info'); } catch (e) { toast(e.message, true); } });
+    };
+    window.onUpdateInfo = draw; draw(s);
   },
   // Settings → Phone: turn phone access on, pair a phone (QR code + 6-digit code), see and remove paired phones
   async phone(body) {

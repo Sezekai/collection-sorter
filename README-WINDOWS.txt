@@ -32,14 +32,18 @@ THE PHONE APP (Android)
 - The phone works while it is on the same Wi-Fi as the PC and Collection Sorter is running. Closing the window keeps it
   running in the tray (right-click the tray icon > Quit to stop it); Settings > Phone can make closing quit instead.
 - Settings > Phone lists the paired phones and removes them.
-- Updates: the phone tells you too (Update opens the download page in the phone's browser). Install the new APK over the old one (the app and the PC should have the same version).
+- Updates: press Update on the phone. It downloads the new APK, checks it and opens Android's installer (the first
+  time, Android asks to allow installing from Collection Sorter). Keep the phone and PC apps on the same version.
 - Building the APK yourself needs two repo secrets: ANDROID_KEYSTORE (the .jks file as base64) and
   ANDROID_KEYSTORE_PASSWORD - the same key as Shiori's works.
 
 UPDATING
-The app tells you when a newer version is out (a card at the bottom right, and Settings > Version & updates).
-Update opens the download page; the app never installs anything itself.
-Unzip the new version over the old one (replace App\). Settings, models and everything you've taught it stay.
+Press Update. When a newer version is out, a card at the bottom right and a chip in the status bar say so
+(and Settings > About & updates). Update shows the size and what's new, downloads it with full progress (and Stop),
+checks it, then "Restart now" or "When I quit" swaps in the new App folder and opens the app again.
+Settings, models and everything you've taught it stay. If anything goes wrong the old version is put back.
+Tether can do the same from your phone.
+By hand: unzip the new version over the old one (replace App\).
 
 IF SOMETHING GOES WRONG
 - Press Ctrl+L for the log, or open Settings > "Diagnose and repair": it checks the models, folders and graphics card,

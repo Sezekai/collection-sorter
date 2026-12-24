@@ -100,7 +100,7 @@ async function refreshState() {
     const c = S.counts;
     const ns = $('#navstats'); if (ns) ns.textContent = `${fmtNum(c.files)} files · ${fmtNum(c.pending)} to review · ${fmtNum(c.moved)} moved`;
     if (typeof updateNavBadges === 'function') updateNavBadges();
-    updateVersionText();
+    if (typeof updateVersionText === 'function') updateVersionText();
     if (S.folderChanges > 0 && typeof showFolderChanges === 'function' && !FC.open && S.folderChanges !== FC.later && $('#viewer').classList.contains('hidden') && $('#modal').classList.contains('hidden')) showFolderChanges();
   } catch { /* engine restarting */ }
 }
@@ -119,33 +119,6 @@ function otherChanged(c) {
     } catch { /* next change refreshes it */ }
     refreshState();
   }, 350);
-}
-// ---- is there a newer version? (asked at start and twice a day; Settings → Version & updates shows it any time) ----
-const UPD = { s: null };
-async function checkUpdates(force) {
-  try { UPD.s = await api('/version?' + (force ? 'force=1&' : '') + 't=' + Date.now()); } catch { return null; }
-  updateBanner(); updateVersionText(); if (typeof window.onUpdateInfo === 'function') window.onUpdateInfo(UPD.s);
-  return UPD.s;
-}
-// the download page opens in the browser; nothing is installed for you
-function openDownloadPage(url) { const u = url || (UPD.s && UPD.s.page) || 'https://github.com/Sezekai/collection-sorter/releases/latest'; if (window.CSPhone) { if (CSPhone.openUrl) CSPhone.openUrl(u); else location.href = u; } else window.open(u, '_blank'); }   // the phone app hands web pages to the phone's browser
-// what needs updating: the PC app (and, on the phone, the phone app)
-function updatesDue() { const s = UPD.s; if (!s || !s.latest) return []; const out = []; if (s.update) out.push(['PC app', s.current]); if (typeof phoneAppVersion === 'function') { const v = phoneAppVersion(); if (v && verNewer(s.latest, v)) out.push(['phone app', v]); } return out; }
-function verNewer(a, b) { const p = (v) => String(v || '').replace(/^v/i, '').split(/[.+-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0); const x = p(a), y = p(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; }
-function updateBanner() {
-  const s = UPD.s; const due = updatesDue(); let b = $('#updbar');
-  let gone = ''; try { gone = localStorage.getItem('cs_upd_later') || ''; } catch { /* fine */ }
-  if (!due.length || gone === s.latest) { if (b) b.remove(); return; }
-  if (!b) { b = document.createElement('div'); b.id = 'updbar'; document.body.appendChild(b); }
-  b.innerHTML = `<div class="ut"><b>Update available: ${esc(s.latest)}</b><span>${due.map(([w, v]) => `${esc(w)} ${esc(v)}`).join(' · ')} is older</span></div><button class="pri sm" id="upd_go">Update</button><button class="ghost sm" id="upd_x" title="Not now (until the next version)" aria-label="Not now">✕</button>`;
-  $('#upd_go').onclick = () => openDownloadPage();
-  $('#upd_x').onclick = () => { try { localStorage.setItem('cs_upd_later', s.latest); } catch { /* fine */ } b.remove(); };
-}
-function updateVersionText() {
-  const e = $('#navver'); if (!e) return; const s = UPD.s; const pv = typeof phoneAppVersion === 'function' ? phoneAppVersion() : null;
-  const cur = s ? s.current : (S.appVersion || ''); const due = updatesDue().length > 0;
-  e.textContent = (pv != null ? `PC v${cur || '?'} · phone v${pv || '?'}` : cur ? `v${cur}` : '') + (due ? ' · update available' : '');
-  e.classList.toggle('upd', due);
 }
 function connectEvents() {
   const es = new EventSource('/api/events' + tq);

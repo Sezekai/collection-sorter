@@ -7,6 +7,12 @@ const fs = require('fs');
 const crypto = require('crypto');
 
 const appRoot = path.join(__dirname, '..');
+const { AppUpdater } = require('./app-updater');   // the kit's file (app-standards updates/UPDATES.md), unchanged
+// Started with one of these, the app does that one thing and opens no window:
+//   --quit                    ask the running copy to close properly (Tether and updates use it)
+//   --selftest-update(-done)  the update test in CI (tools/updates/test-update.ps1)
+const ARGS = process.argv.slice(1);
+const SPECIAL = ['--quit', '--selftest-update', '--selftest-update-done'].find((a) => ARGS.includes(a)) || null;
 // Your data (settings, database, models, thumbnails, log) lives OUTSIDE the program folder, so you can replace the
 // program with a newer version without moving anything:  %LOCALAPPDATA%\Collection Sorter
 const exeDir = app.isPackaged ? path.dirname(process.execPath) : appRoot;
@@ -33,10 +39,10 @@ const crashFile = (what, text) => { try { fs.writeFileSync(path.join(logsDir, `c
 process.on('uncaughtException', (e) => crashFile('window process error', e.stack || e.message));
 // Safe mode: two unclean exits in a row start the app with the graphics card off (it says why and offers to turn it back on)
 const flagFile = path.join(dataDir, 'running.flag'), crashCountFile = path.join(dataDir, 'crashes.json');
-let crashCount = 0; try { crashCount = JSON.parse(fs.readFileSync(crashCountFile, 'utf8')).count || 0; } catch { /* none */ }
+let crashCount = 0; if (!SPECIAL) { try { crashCount = JSON.parse(fs.readFileSync(crashCountFile, 'utf8')).count || 0; } catch { /* none */ }
 if (fs.existsSync(flagFile)) { crashCount++; crashFile('the app did not close properly last time', 'The previous run ended without closing normally (a crash, a power cut or the process being killed).'); }
 else crashCount = 0;
-try { fs.writeFileSync(crashCountFile, JSON.stringify({ count: crashCount })); fs.writeFileSync(flagFile, String(process.pid)); } catch { /* ignore */ }
+try { fs.writeFileSync(crashCountFile, JSON.stringify({ count: crashCount })); fs.writeFileSync(flagFile, String(process.pid)); } catch { /* ignore */ } }
 const safeMode = crashCount >= 2;
 if (safeMode) app.disableHardwareAcceleration();
 // One-time move of a "data" folder that an earlier portable version created next to the program.
@@ -50,7 +56,8 @@ try {
 } catch (e) { try { fs.appendFileSync(path.join(dataDir, 'shell.log'), 'migration failed: ' + e.message + '\n'); } catch { /* ignore */ } }
 app.setPath('userData', path.join(dataDir, 'shell'));
 
-let win = null, engine = null, quitting = false, restarting = false;
+let win = null, engine = null, quitting = false, restarting = false, pendingUpdate = null, engineClosed = false;
+const shellLog = (t) => { try { fs.appendFileSync(path.join(logsDir, 'shell.log'), `${new Date().toISOString()}  ${t}\n`); } catch { /* ignore */ } };
 const BLANK = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 // move files to the Recycle Bin (never a permanent delete)
 ipcMain.handle('cs-trash', async (e, files) => {
@@ -71,8 +78,8 @@ const logFile = path.join(logsDir, `engine-${stamp}.log`);
 
 function startEngine() {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', CS_DATA: dataDir, CS_ROOT: rootDir, CS_LOGFILE: logFile, CS_TOKEN: token, NODE_NO_WARNINGS: '1', ...(safeMode ? { CS_SAFE: '1' } : {}) };
-    engine = spawn(process.execPath, [path.join(appRoot, 'engine', 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', CS_APP_VERSION: app.isPackaged ? app.getVersion() : 'dev', CS_DATA: dataDir, CS_ROOT: rootDir, CS_LOGFILE: logFile, CS_TOKEN: token, NODE_NO_WARNINGS: '1', ...(safeMode ? { CS_SAFE: '1' } : {}) };
+    engineClosed = false; engine = spawn(process.execPath, [path.join(appRoot, 'engine', 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
     const log = fs.createWriteStream(logFile, { flags: 'a' });
     let buf = '', done = false;
     engine.stdout.on('data', (d) => { log.write(d); buf += d.toString(); const m = /ENGINE_PORT=(\d+)/.exec(buf); if (m && !done) { done = true; resolve(+m[1]); } });
@@ -89,6 +96,14 @@ function startEngine() {
       }
       if (msg && msg.type === 'open-path') { if (msg.reveal) shell.showItemInFolder(msg.path); else shell.openPath(msg.path); return; }
       if (msg && msg.type === 'data-moved') { try { fs.mkdirSync(homeData, { recursive: true }); fs.writeFileSync(pointerFile, JSON.stringify({ dataDir: msg.dataDir, cleanup: dataDir }, null, 2)); } catch { /* ignore */ } quitting = true; app.relaunch(); app.exit(0); return; }
+      if (msg && msg.type === 'update-install') {
+        const v = String(msg.version || ''); shellLog(`Update ${v}: install ${msg.when === 'now' ? 'now' : 'when the app quits'}.`);
+        if (msg.when !== 'now') { pendingUpdate = { version: v }; try { engine.send({ type: 'update-install-result', ok: true }); } catch { /* gone */ } return; }
+        const r = startInstall(true);   // the script waits for this app to close, then swaps the folders and opens it again
+        try { engine.send({ type: 'update-install-result', ...r }); } catch { /* gone */ }
+        if (r.ok) { pendingUpdate = null; quitting = true; setTimeout(() => app.quit(), 300); }   // let the answer reach the window first
+        return;
+      }
       if (msg && msg.type === 'safe-off') { try { fs.writeFileSync(crashCountFile, JSON.stringify({ count: 0 })); } catch { /* ignore */ } quitting = true; app.relaunch(); app.exit(0); return; }
       if (msg && msg.type === 'pick') {
         let paths = [];
@@ -183,12 +198,57 @@ ipcMain.on('cs-fullscreen', () => { if (win) win.setFullScreen(!win.isFullScreen
 ipcMain.on('cs-openlog', () => shell.openPath(logFile));
 ipcMain.on('cs-restart', async () => { restarting = true; try { if (engine) engine.kill(); } catch { /* gone */ } await new Promise((r) => setTimeout(r, 400)); restarting = false; await boot(); });
 
-if (!app.requestSingleInstanceLock()) app.quit();
+// ---- updates (app-standards updates/UPDATES.md) ----
+const updater = (current) => new AppUpdater({ appName: 'Collection Sorter', repo: 'Sezekai/collection-sorter', current: current || (app.isPackaged ? app.getVersion() : 'dev'),
+  api: process.env.CS_UPDATE_API || undefined, log: shellLog });
+// the engine downloaded and checked the update into ..\.update\App; this starts that release's apply-update.ps1
+// Returns {ok, message}. The app quits only once this has started (kit 1.2: never quit first and install afterwards).
+function startInstall(restart) {
+  const u = updater();
+  try {
+    const info = JSON.parse(fs.readFileSync(path.join(u.work, 'App', 'app-info.json'), 'utf8').replace(/^\uFEFF/, ''));
+    u.readyVersion = info.version;
+    u.install({ restart });
+    return { ok: true };
+  } catch (e) { shellLog('The update could not be started: ' + e.message); return { ok: false, message: e.message }; }
+}
+async function selftestUpdate() {   // pretend to be an old version, update to this release from a stand-in for GitHub
+  const u = updater(process.env.CS_PRETEND_VERSION || '0.0.1');
+  let r;
+  try { r = await u.check(); } catch (e) { shellLog('self-test: check failed: ' + e.message); return app.exit(2); }
+  if (!r.newer) { shellLog(`self-test: ${r.version} is not newer`); return app.exit(2); }
+  try { await u.download(r, () => {}); } catch (e) { shellLog('self-test: ' + e.message); return app.exit(3); }
+  try { u.install({ restart: true, restartArgs: '--selftest-update-done' }); } catch (e) { shellLog('self-test: install failed: ' + e.message); return app.exit(4); }
+  app.exit(0);
+}
+// Quitting: the engine is asked to stop its work the normal way and close (at most ~10 s), then the window process goes.
+function onBeforeQuit(e) {
+  quitting = true;
+  if (engine && !engineClosed && engine.exitCode == null) {
+    e.preventDefault();
+    const done = () => { if (engineClosed) return; engineClosed = true; clearTimeout(t); app.quit(); };
+    const t = setTimeout(() => { try { engine.kill(); } catch { /* gone */ } done(); }, 10000);
+    engine.once('exit', done);
+    try { engine.send({ type: 'shutdown' }); } catch { try { engine.kill(); } catch { /* gone */ } done(); }
+    return;
+  }
+  if (pendingUpdate) { const r = startInstall(false); pendingUpdate = null; if (!r.ok) crashFile('the update could not be started when quitting', r.message); }   // the script waits for this process to end
+}
+
+if (SPECIAL === '--selftest-update') selftestUpdate();
+else if (SPECIAL === '--selftest-update-done') {
+  try { fs.writeFileSync(path.join(logsDir, 'update-selftest.txt'), `UPDATED ${app.getVersion()}\n`); } catch { /* the test sees it missing */ }
+  app.exit(0);
+} else if (SPECIAL === '--quit') {
+  // a running copy gets "--quit" through second-instance and closes; with nothing running, this just exits
+  if (app.requestSingleInstanceLock()) app.releaseSingleInstanceLock();
+  app.exit(0);
+} else if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', (e, argv) => { if ((argv || []).includes('--quit')) { shellLog('Asked to quit (--quit).'); quitting = true; app.quit(); } else showWindow(); });
   app.whenReady().then(() => { if (!process.env.CS_SELFTEST) makeTray(); return createWindow(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; if (engine) { try { engine.kill(); } catch { /* already gone */ } } });
+  app.on('before-quit', onBeforeQuit);
   app.on('will-quit', () => { try { fs.rmSync(flagFile, { force: true }); fs.writeFileSync(crashCountFile, JSON.stringify({ count: 0 })); } catch { /* ignore */ } });   // a clean exit
   app.on('render-process-gone', (e, wc, d) => crashFile('the window crashed', JSON.stringify(d)));
   app.on('child-process-gone', (e, d) => { if (d.type !== 'Utility') crashFile('a helper process crashed', JSON.stringify(d)); });

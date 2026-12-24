@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 // Builds the portable Windows package (works on Windows and Linux):
-//   dist/CollectionSorter-v<version>-win-x64.zip
+//   dist/CollectionSorter-v<version>-windows.zip
 //     Collection Sorter/
-//       App/Collection Sorter.exe   <- the program; replaced by each update
+//       App/Collection Sorter.exe   <- the program; the whole App folder is replaced by each update
+//       App/app-info.json, App/apply-update.ps1   <- for updates from inside the app and from Tether
 //       READ ME FIRST.txt
 // Unzipped into E:\Pictures it becomes E:\Pictures\Collection Sorter\App\…; the AI models (Models\) and the cache (Cache\)
 // are made beside App\ on first use, and settings stay in %LOCALAPPDATA%\Collection Sorter. Nothing else is touched.
@@ -54,8 +55,13 @@ const rm = (p) => fs.rmSync(p, { recursive: true, force: true });
   for (const p of ['onnxruntime-node/bin/napi-v6/linux', 'onnxruntime-node/bin/napi-v6/darwin', 'onnxruntime-node/bin/napi-v6/win32/arm64']) rm(path.join(nm, p));
   for (const base of ['@img', '@ffmpeg-installer']) { const d = path.join(nm, base); if (!fs.existsSync(d)) continue; for (const n of fs.readdirSync(d)) if (/linux|darwin|arm64|wasm|ia32/.test(n)) rm(path.join(d, n)); }
   fs.copyFileSync(path.join(HERE, 'README-WINDOWS.txt'), path.join(TOP, 'READ ME FIRST.txt'));
+  // updates (app-standards updates/UPDATES.md): the swap script and app-info.json go in App\, where the app and Tether look for them
+  fs.copyFileSync(path.join(HERE, 'tools', 'updates', 'apply-update.ps1'), path.join(APPDIR, 'apply-update.ps1'));
+  const info = { schema: 1, id: 'collection-sorter', name: 'Collection Sorter', version: pkg.version, repo: 'Sezekai/collection-sorter', exe: 'Collection Sorter.exe',
+    quitArg: '--quit', windowsAsset: '-windows.zip', androidAsset: '-android.apk', androidPackage: 'com.sezekai.collectionsorter', processNames: [] };
+  fs.writeFileSync(path.join(APPDIR, 'app-info.json'), JSON.stringify(info, null, 2));   // no byte-order mark
   console.log('== zip');
-  const zip = path.join(OUT, `CollectionSorter-v${pkg.version}-win-x64.zip`);
+  const zip = path.join(OUT, `CollectionSorter-v${pkg.version}-windows.zip`);
   if (win) sh('7z', ['a', '-tzip', '-mx=5', zip, 'Collection Sorter'], { cwd: OUT }); else sh('zip', ['-qr', zip, 'Collection Sorter'], { cwd: OUT });
   rm(path.join(OUT, 'dl'));
   console.log(`== ${zip} (${(fs.statSync(zip).size / 1e6).toFixed(0)} MB)`);

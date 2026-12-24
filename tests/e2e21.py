@@ -44,7 +44,7 @@ try:
         pc.goto(base+'/?t=t#review'); pc.wait_for_timeout(4000)
         check('PC: the version is shown in the menu', pc.evaluate("document.querySelector('#navver').textContent").startswith('v'+CUR))
         check('PC: at start it says an update is out', pc.locator('#updbar').is_visible() and '9.9.9' in pc.locator('#updbar').inner_text())
-        pc.click('#upd_go'); pc.wait_for_timeout(800)
+        pc.click('#upd_go'); pc.wait_for_timeout(500); pc.click('#u_page'); pc.wait_for_timeout(800)   # 1.9: a copy that can't update itself (no app-info.json here) offers the download page
         check('PC: Update opens the download page', any('releases/latest' in x.url or 'v9.9.9' in x.url for x in opened), [x.url for x in opened])
         for x in opened: x.close()
         pc.click('#upd_x'); pc.wait_for_timeout(300); check('PC: "not now" hides it', pc.locator('#updbar').count()==0)
@@ -69,7 +69,7 @@ try:
         REL['tag']='v'+CUR; api('/version?force=1')
         g=phone(None); g.goto(L+'/m.html#review'); g.wait_for_timeout(4500)
         check('phone: an old phone app (before the checker) is told to update even when the PC is new', g.locator('#updbar').is_visible() and 'phone app' in g.locator('#updbar').inner_text(), g.locator('#updbar').count())
-        g.click('#upd_go'); g.wait_for_timeout(300); check('phone: Update hands the download page to the phone\'s browser', 'releases' in (g.evaluate('window.__open') or [''])[0])
+        g.click('#upd_go'); g.wait_for_timeout(300); g.click('#u_page'); g.wait_for_timeout(300); check('phone: Update hands the download page to the phone\'s browser', 'releases' in (g.evaluate('window.__open') or [''])[0])
         g.screenshot(path='/tmp/e2e21-phone.png'); g.context.close()
         g=phone(CUR); g.goto(L+'/m.html#review'); g.wait_for_timeout(4500)
         check('phone: nothing shown when both are up to date', g.locator('#updbar').count()==0)

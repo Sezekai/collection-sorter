@@ -4,11 +4,18 @@ Review-first sorter for a large art, photo and video collection. It reads every 
 
 ## For users
 
-1. Download `CollectionSorter-v<version>-win-x64.zip` from the latest release and unzip it into, for example, `E:\Pictures`. The program is `E:\Pictures\Collection Sorter\App\Collection Sorter.exe`. No install needed.
+1. Download `CollectionSorter-v<version>-windows.zip` from the latest release and unzip it into, for example, `E:\Pictures`. The program is `E:\Pictures\Collection Sorter\App\Collection Sorter.exe`. No install needed.
 2. On **Setup** (its sections are listed on the left): add your source folders, set the destination folder, download the models once (about 1.3 GB with the default Haruka tagger), and add **Scan & tag files** to the queue.
 3. Review on the Review screens. **Approve** (A) moves a file at once; **Reject** (R) keeps it where it is. Ctrl+Z undoes the last move, and **Undo** puts back anything. Press **K** for every shortcut.
 
 `READ ME FIRST.txt` in the zip has the same steps, plus where everything is stored.
+
+### Install and update
+
+- **Update:** press **Update**. A few seconds after it starts (and twice a day) the app asks GitHub for the newest release; when there is one, a card and a chip in the status bar say so. **Update** shows the size and what's new, downloads it with the progress in the status bar (bar, %, MB, speed, time taken and left, **Stop**), checks its size and SHA-256, then **Restart now** or **When I quit** puts it in place of the `App` folder and opens the app again. Settings, models and everything it has learned stay (they live outside `App`). If anything goes wrong the old version is put back, and the app says why the next time it opens. Settings → **About & updates** has **Check for updates** and the same buttons.
+- **Phone app:** **Update** downloads the new APK on the phone, checks it and opens Android's installer. The first time, Android asks to allow installing from Collection Sorter.
+- **Tether** can update it from the phone too: `App\app-info.json` tells it where releases come from, and `Collection Sorter.exe --quit` closes the running copy properly (quitting stops running work the normal way, like Stop).
+- **By hand:** download the zip and replace the `App` folder; on the phone, install the APK over the old one.
 
 ## The screens
 
@@ -23,7 +30,7 @@ Review-first sorter for a large art, photo and video collection. It reads every 
 - **Look Up (L)** moves files to the Look Up folder (`…\Sort\Look Up`, with NSFW / Very, Videos, and Real\Images / Real\Videos subfolders). **Find HQ (Q)** marks a file so that, once approved, it goes to `…\Sort\Find Higher Quality\<its folder>\<NSFW / Very>`. Both folders are set in Setup → Destination.
 - **Delete** (key or button) sends files to the Recycle Bin through Windows; it never deletes permanently, and shows an error if the Recycle Bin can't take them.
 - **G / N / V** set General, NSFW or Very (green, orange, red).
-- **Version & updates:** the version is shown under the side menu (and in the phone's menu, for both apps). At start, and twice a day, the app asks GitHub for the newest release; when there is one, a small card says so, and **Update** opens the download page in your browser (nothing is downloaded or installed for you). **✕** hides it until the next version. Settings → **Version & updates** shows the versions, **Check now** and the download page.
+- **About & updates:** the version is shown under the side menu (and in the phone's menu, for both apps). See **Install and update** below.
 - **Phone app (Android):** Settings → Phone turns on access from your home Wi-Fi and pairs a phone (QR code or 6-digit code). The phone shows its own touch screens, served by the PC, drawn edge to edge: thumbnails as a grid or masonry (pinch to change their size; press, hold and drag to select a run of them), a full-screen viewer that covers the camera cut-out (swipe for the next one, swipe up for the details and every action, pinch or double-tap to zoom, tap to hide the buttons, pull down to close) with General / NSFW / Very, Reject and Approve, sheets for folders, filters and tags, small snackbars, and every other screen in one column. View → Full screen hides the phone's bars. The phone has its own look (Look on the phone changes only the phone's colours, fonts and sizes; it starts from the PC's colours). Unfolded, the picture opens beside the thumbnails (with a button to go full screen). Delete from the phone also goes to the PC's Recycle Bin. Closing the PC window keeps the app in the tray so the phone can still connect (Quit from the tray icon).
 
 ## Changing folders (for example from test files to the real ones)
@@ -46,8 +53,10 @@ Updating means unzipping the new version over the old `App` folder; nothing else
 
 - `npm install`, then `npm start` (Electron) or `npm run engine` (engine only, http://127.0.0.1:…).
 - `npm test` runs the Node unit tests. The end-to-end tests are Python + Playwright against the engine: `python3 tests/e2e17.py` (see each file's header).
-- `npm run dist` builds `dist/CollectionSorter-v<version>-win-x64.zip` on Windows or Linux.
+- `npm run dist` builds `dist/CollectionSorter-v<version>-windows.zip` on Windows or Linux.
 - Self-test: `CS_SELFTEST=<dir>` makes the app open every screen, save screenshots and `selftest.log`, and exit non-zero on a problem. `CS_DATA` and `CS_ROOT` point the data and root folders somewhere else.
 - **Releases:** every push to `main` builds on `windows-latest`, runs the tests and the self-test, and publishes `v<version>` from `package.json` as a GitHub release with the zip. Bump the version for a new release.
+
+- **Updates** follow kit 1.2 of Sezekai/app-standards `updates/UPDATES.md`: `app/app-updater.js`, `tools/updates/apply-update.ps1` and `tools/updates/test-update.ps1` are the kit's files, unchanged (copy new kit versions over them, don't edit them). The engine runs the download as a job (`engine/updates.js`); the window process starts the swap and handles `--quit`, `--selftest-update` and `--selftest-update-done` (`app/main.js`); `scripts/package.js` writes `App\app-info.json`. CI runs the update test before publishing. Test variables: `CS_UPDATE_API`, `CS_PRETEND_VERSION`. `RELEASE-NOTES.md` is the release's text: update it with each version.
 
 Design and engineering rules: [DESIGN.md](DESIGN.md) and [STANDARDS.md](STANDARDS.md) (copies of Sezekai/app-standards, with this app's own choices at the end). Product context: [PRODUCT.md](PRODUCT.md).

@@ -56,6 +56,7 @@ const Status = {
       $('#sb_stop').onclick = async () => { await api('/job', { action: 'cancel' }); toast('Stopping after the current step…', 'info'); };
       $('#sb_on').onclick = (ev) => this.pop(ev.currentTarget);
     }
+    if (typeof updateChip === 'function') { const ch = updateChip(); if (ch) $('#sb_log').before(ch); }
     $('#sb_log').onclick = () => Log.toggle();
     const nx = $('#sb_next'); if (nx) nx.onclick = () => { if (this.result.next.route === 'log') Log.open(); else location.hash = '#' + this.result.next.route; };
   },

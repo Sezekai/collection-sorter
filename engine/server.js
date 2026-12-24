@@ -666,6 +666,10 @@ async function api(req, res, u) {
   }
   // ---- is there a newer version? (the PC app; the phone compares its own version with the same answer) ----
   if (p === '/api/version' && m === 'GET') return send(res, 200, await require('./updates').status(q.force === '1'));
+  // updates from inside the app: download (a job), then Restart now / When I quit (the window process installs)
+  if (p === '/api/update/download' && m === 'POST') { const U = require('./updates'); try { const r = U.download(); if (r && r.then) r.catch(() => { /* reported in the job */ }); return send(res, 200, { ok: true }); } catch (e) { return send(res, 400, { error: e.message }); } }
+  if (p === '/api/update/install' && m === 'POST') { const b = await body(req); try { return send(res, 200, await require('./updates').install(b.when)); } catch (e) { return send(res, 400, { error: e.message }); } }
+  if (p === '/api/update/seen' && m === 'POST') { require('./updates').noticeSeen(); return send(res, 200, { ok: true }); }
   // ---- the phone app ----
   if (p === '/api/phone' && m === 'GET') return send(res, 200, { ...phone.status(), you: (reqCtx.getStore() || {}).phone ? { id: reqCtx.getStore().phone.id, name: reqCtx.getStore().phone.name } : null });
   if (p === '/api/phone/settings' && m === 'POST') {
@@ -779,11 +783,19 @@ function start(port = 0) {
     try { if (!db.kvGet('migrated17', false) && require('./lookup').nothingToMigrate()) db.kvSet('migrated17', { ts: Date.now(), fresh: true }); if (!db.kvGet('migrated17', false)) await P.job('relocate', () => require('./lookup').migrate(), 'Tidy up Find Higher Quality and Look Up'); } catch (e) { log.error('1.7 tidy-up failed:', e.message); }
     try { const S0 = settingsMod.load(); if (S0.autoRescan !== false && ((S0.sources || []).length || S0.destinationRoot)) P.runRescan({ examples: S0.autoRescan === 'all' }).catch((e) => log('rescan failed', e.message)); } catch (e) { log('rescan failed', e.message); }
   }, 1500);
+  require('./updates').onStart(db);   // "Updated to X" or why the update failed; tidy up a minute later
   setTimeout(() => { require('./tags').ensureBuilt().catch((e) => log('tag index failed', e.message)); }, 500);
   const server = http.createServer((req, res) => handle(req, res, false));
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => { handle.pcPort = server.address().port; try { phone.apply(handle); } catch (e) { log.warn('phone access:', e.message); } resolve({ server, port: server.address().port }); }));
 }
 
+// Quit (the tray menu, "Collection Sorter.exe --quit", an update): stop running work the normal way, then exit.
+// Finished work is kept, as with Stop.
+if (process.send) process.on('message', async (msg) => {
+  if (!msg || msg.type !== 'shutdown') return;
+  try { const P = require('./pipeline'); if (P.busy()) { P.cancelAll(); for (let i = 0; i < 80 && P.busy(); i++) await new Promise((r) => setTimeout(r, 100)); } } catch { /* exit anyway */ }
+  log('Closing.'); process.exit(0);
+});
 if (require.main === module) {
   start(+process.env.CS_PORT || 0).then(({ port }) => { console.log(`ENGINE_PORT=${port}`); });
 }

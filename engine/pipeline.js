@@ -17,7 +17,7 @@ const { log } = require('./util');
 
 const bus = new EventEmitter();
 const state = { job: null, ctl: { paused: false, cancelled: false }, progress: null, models: null, modelError: null, message: '', queue: [], steps: null, gpu: null, last: null };
-const JOB_LABELS = { analysis: 'Scan & tag files', learn: 'Learn from examples', decide: 'Re-run suggestions', apply: 'Move approved files', undo: 'Put files back', regroup: 'Re-detect sets & duplicates', rescan: 'Check for changes', download: 'Download models', retag: 'Tag again', relocate: 'Move data', diagnose: 'Diagnose' };
+const JOB_LABELS = { update: 'Download the update', analysis: 'Scan & tag files', learn: 'Learn from examples', decide: 'Re-run suggestions', apply: 'Move approved files', undo: 'Put files back', regroup: 'Re-detect sets & duplicates', rescan: 'Check for changes', download: 'Download models', retag: 'Tag again', relocate: 'Move data', diagnose: 'Diagnose' };
 // the steps of a scan, each shown as Done / now / Queued (STANDARDS.md "Progress you can trust")
 const STEP_OF = { scan: 'scan', refscan: 'learn', refs: 'learn', models: 'read', analyze: 'read', retag: 'read', dupes: 'dupes', sets: 'sets', decide: 'choose' };
 const STEP_LABEL = { scan: 'Scan folders', learn: 'Learn from examples', read: 'Read and tag', dupes: 'Duplicates', sets: 'Connected sets', choose: 'Choose folders' };

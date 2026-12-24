@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
@@ -34,6 +35,11 @@
                 <data android:scheme="csorter" android:host="pair" />
             </intent-filter>
         </activity>
+        <!-- updates: Android's installer reads the downloaded APK through this (app-standards updates/UPDATES.md) -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"
+                  android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_files" />
+        </provider>
         <activity android:name="com.journeyapps.barcodescanner.CaptureActivity" android:screenOrientation="fullSensor" tools:replace="screenOrientation" />
     </application>
 </manifest>

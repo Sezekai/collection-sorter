@@ -45,13 +45,21 @@ jobs:
         shell: bash
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      # Every push to main publishes the version in package.json as a release (v<version>).
-      # Re-running for the same version replaces its zip.
+      # Updates from inside the app (app-standards updates/UPDATES.md): an "old" copy of this build updates itself to
+      # this release from a stand-in for GitHub, then --quit must close a running copy and open nothing on its own.
+      # If any check fails, nothing is published.
+      - name: Test updating from inside the app, and --quit
+        shell: pwsh
+        run: ./tools/updates/test-update.ps1 -Package "dist\Collection Sorter" -Zip "dist\CollectionSorter-v${{ steps.ver.outputs.version }}-windows.zip" -Version "${{ steps.ver.outputs.version }}" -Exe "Collection Sorter.exe" -Prefix "CS"
+
+      # Every push to main publishes the version in package.json as a release (v<version>), with RELEASE-NOTES.md as
+      # its text (the app shows the first lines before it downloads an update). Re-running replaces its zip.
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
           name: Collection Sorter v${{ steps.ver.outputs.version }}
+          body_path: RELEASE-NOTES.md
           files: dist/*.zip
           overwrite_files: true
 

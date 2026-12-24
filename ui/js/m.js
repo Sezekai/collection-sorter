@@ -92,7 +92,7 @@ function openDrawer() {
     <nav><div class="mdlabel">Review</div>${a('review', 'Art')}${a('real', 'Real life')}${a('unsorted', 'Unsorted')}${a('tags', 'Tags')}${a('sets', 'Connected sets')}${a('dupes', 'Duplicates')}
     <div class="mdlabel">Teach</div>${a('knows', 'What it knows')}${a('examples', 'Examples')}${a('rules', 'Rules & ranking')}${a('undo', 'Undo')}
     <div class="mdlabel">App</div>${a('setup', 'Setup')}${a('look', 'Look')}${a('settings', 'Settings')}<a href="#" id="md_log">${icon('log')}<span>Log</span></a><a href="#" id="md_refresh">${micon('refresh')}<span>Refresh</span></a></nav>
-    <div class="mdfoot">${fmtNum(c.files)} files · ${fmtNum(c.pending)} to review · ${fmtNum(c.moved)} moved<a href="#settings/updates" id="navver" class="navver"></a></div></div><div class="mdshade"></div>`;
+    <div class="mdfoot">${fmtNum(c.files)} files · ${fmtNum(c.pending)} to review · ${fmtNum(c.moved)} moved<a href="#settings/about" id="navver" class="navver"></a></div></div><div class="mdshade"></div>`;
   $('#mdrawer').classList.remove('hidden'); requestAnimationFrame(() => $('#mdrawer').classList.add('open')); PH.drawer = true; mPush();
   updateVersionText(); $('#navver').onclick = () => closeDrawer();
   $('.mdshade').onclick = closeDrawer; $$('#mdrawer nav a[href^="#"]:not([href="#"])').forEach((x) => (x.onclick = () => closeDrawer()));
